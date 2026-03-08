@@ -34,7 +34,7 @@ canonical = fwd ^ ((fwd ^ rev) & -(uint64_t)(fwd > rev))   // = min(fwd, rev)
 
 Ambiguous bases (N and other non-ACGT characters) reset the rolling state, discarding the current k-mer window.
 
-**OPH hash.** A single 64-bit hash is computed from the canonical encoding and the sketch seed using a WyHash-based mixing step:
+**OPH hash.** A single 64-bit hash is computed from the canonical encoding and the sketch seed using a [WyHash](https://github.com/wangyi-fudan/wyhash)-based mixing step:
 
 ```
 h = wymix(canonical XOR (seed + P0),  canonical XOR P1)
