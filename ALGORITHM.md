@@ -14,13 +14,13 @@ The pipeline has seven phases:
 Sketch → Embed → Index → Score → Select → Merge → Verify
 ```
 
-For taxa with exactly 2 genomes, the full pipeline is skipped — see [n=2 Fast Path](#n2-fast-path).
+For taxa with exactly 2 genomes, the full pipeline is skipped; see [n=2 fast path](#n2-fast-path).
 
 ---
 
-## Phase 1: OPH Sketching
+## Phase 1: OPH sketching
 
-### One-Permutation Hashing
+### One-permutation hashing
 
 For each genome, geodesic computes a [One-Permutation Hash (OPH)](https://papers.nips.cc/paper/2012/hash/eaa32c96f620053cf442ad32258076b9-Abstract.html) signature of $m = 10{,}000$ bins using k-mers of length $k = 21$.
 
@@ -57,7 +57,7 @@ Forward:  if sig[t] = EMPTY and sig[t-1] ≠ EMPTY: sig[t] = SplitMix64(sig[t-1]
 Backward: if sig[t] = EMPTY and sig[t+1] ≠ EMPTY: sig[t] = SplitMix64(sig[t+1] XOR t)
 ```
 
-Densified bins carry no independent information about k-mer overlap — their values are deterministic functions of real neighbours. The collision probability below applies only to real (pre-densification) bins.
+Densified bins carry no independent information about k-mer overlap; their values are deterministic functions of real neighbours. The collision probability below applies only to real (pre-densification) bins.
 
 **Jaccard property.** For any bin $t$ that is real in at least one genome:
 
@@ -73,11 +73,11 @@ $$
 
 where $m_\text{real}$ is the number of bins that are real in at least one of $A$ or $B$.
 
-### OPH vs Bottom-k MinHash
+### OPH vs bottom-k MinHash
 
 [Bottom-k MinHash](https://en.wikipedia.org/wiki/MinHash) keeps the $k$ smallest hash values across the entire genome. OPH partitions the hash space into $m$ bins and keeps one value per bin. OPH is preferred because one pass fills all $m$ bins, and the per-bin occupancy bitmask (used for sparse-anchor correction in Phase 2) is obtained at no extra cost.
 
-### Dual OPH Sketches
+### Dual OPH sketches
 
 Two independent OPH signatures (sig1, sig2) are computed per genome using seeds 42 and 1337. The anchor Gram matrix uses dual-sketch averaged Jaccard (see Phase 2):
 
@@ -99,7 +99,7 @@ $$
 
 **Lazy sig2 materialisation.** sig2 is materialised on demand only for anchor genomes and borderline verification candidates. Non-anchor Nyström extension uses sig1 only. Decompressed FASTA buffers are cached in memory so anchor sig2 materialisation avoids a second NFS read.
 
-### Fill Fraction
+### Fill fraction
 
 The fill fraction $f_i = n_{\text{real},i} / m$ is the fraction of bins with at least one real k-mer before densification:
 
@@ -109,7 +109,7 @@ $$
 
 For complete bacterial genomes ($|G| \sim 10^6$ k-mers, $m = 10{,}000$), $f \approx 1$. Highly incomplete assemblies ($f \ll 0.2$) have elevated OPH variance and trigger containment-based corrections in Phase 2.
 
-### K-mer Size and OPH Accuracy
+### K-mer size and OPH accuracy
 
 The default is $k = 21$. The k-mer size determines how quickly Jaccard drops with ANI (Mash model: $q = \text{ANI}^k$, $J = q/(2-q)$):
 
@@ -132,19 +132,19 @@ The OPH direct Jaccard estimator (used in Phase 7) has standard deviation $\sqrt
 
 ---
 
-## Phase 2: Nyström Spectral Embedding
+## Phase 2: Nyström spectral embedding
 
 ### Motivation
 
 Exact pairwise Jaccard over $n$ genomes requires $O(n^2 m)$ operations — infeasible for $n = 10^5$. The [Nyström method](https://en.wikipedia.org/wiki/Nystr%C3%B6m_method) (Williams & Seeger 2001) approximates the $n \times n$ kernel matrix from a small anchor subset of size $p \ll n$. The dominant cost becomes $O(n \cdot p \cdot m)$ for the genome-to-anchor similarities.
 
-### Anchor Sampling
+### Anchor sampling
 
 The anchor count is $p = \min(n,\ \max(200,\ 2 \cdot d_\text{cfg}))$, where $d_\text{cfg}$ is the configured maximum embedding dimension (default 256, `--geodesic-dim`). The actual embedding dimension $d$ is auto-selected from the anchor eigenspectrum (see below) and may be less than $d_\text{cfg}$.
 
 Genomes are stratified by fill fraction $f_i$ into $Q = 5$ quantile strata, and an equal number of anchors is drawn from each stratum by Fisher-Yates shuffle. Stratification ensures the anchor Gram matrix covers the full range of genome completeness.
 
-### Anchor Gram Matrix
+### Anchor Gram matrix
 
 The $p \times p$ anchor Gram matrix $K_\text{raw}$ is computed using dual-sketch averaged Jaccard:
 
@@ -166,7 +166,7 @@ $$
 
 with $\alpha_i = \max(0,\ 1 - f_i/0.2)$ (linear ramp from 1 at $f_i=0$ to 0 at $f_i=0.2$), $\alpha = \max(\alpha_i, \alpha_j)$.
 
-### Gram Matrix Regularisation
+### Gram matrix regularisation
 
 **Symmetric Laplacian normalisation** removes hub-anchor bias:
 
@@ -182,7 +182,7 @@ $$
 K_\text{reg} = K_\text{norm} + \lambda I, \qquad \lambda = 0.01 \cdot \max\!\left(\overline{K}_\text{diag},\ 10^{-4}\right)
 $$
 
-### Nyström Extension
+### Nyström extension
 
 The anchor Gram matrix $K_\text{reg}$ is eigendecomposed:
 
@@ -206,7 +206,7 @@ $$
 
 where $\tilde{k}_G$ is $k_G$ after degree normalisation. Non-anchors use sig1 only.
 
-### Embedding Dimension
+### Embedding dimension
 
 The default maximum is $d_\text{cfg} = 256$. Empirical MAE vs ANI on a 159-genome cross-species validation:
 
@@ -221,7 +221,7 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 
 ---
 
-## Phase 3: HNSW Index
+## Phase 3: HNSW index
 
 An [HNSW](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. Default parameters: $M = 48$, ef\_construction $= 400$, ef\_search $= 200$.
 
@@ -235,9 +235,9 @@ For $n \leq 50$ genomes, HNSW overhead exceeds $O(n^2)$ brute-force dot products
 
 ---
 
-## Phase 4: Isolation Scores and Diversity Threshold
+## Phase 4: Isolation scores and diversity threshold
 
-### Isolation Score
+### Isolation score
 
 For each genome $G_i$, the isolation score is the mean angular distance to its $k = 10$ nearest neighbours:
 
@@ -247,7 +247,7 @@ $$
 
 Higher isolation = more separated from neighbours = stronger candidate for a representative.
 
-### Diversity Threshold
+### Diversity threshold
 
 The diversity threshold $\theta$ controls when FPS terminates. It is the minimum of:
 
@@ -262,29 +262,30 @@ For clonal taxa, $\text{NN}_{P95}$ is small and drives tighter representative sp
 
 ---
 
-## Phase 5: Farthest Point Sampling
+## Phase 5: Farthest point sampling
 
-[Farthest Point Sampling (FPS)](https://en.wikipedia.org/wiki/Farthest-first_traversal) selects representatives greedily: each step adds the genome farthest from all current representatives. For unweighted FPS on a metric space, this gives a 2-approximation to the k-center problem (Gonzalez 1985).
+[Farthest point sampling (FPS)](https://en.wikipedia.org/wiki/Farthest-first_traversal) selects representatives greedily: each step adds the uncovered genome with the highest fitness score. For unweighted FPS on a metric space, this gives a 2-approximation to the k-center problem (Gonzalez 1985).
 
 **Fitness score.** Each genome is weighted by assembly quality and size to bias selection toward complete, uncontaminated assemblies:
 
 $$
-\text{fitness}(G_i) = \text{dist}(G_i) \cdot \frac{\text{quality}_i}{100} \cdot \sqrt{\frac{\text{size}_i}{\text{median\_size}}}
+\text{fitness}(G_i) = (1 - \text{max\_sim}_i) \cdot \frac{\text{quality}_i}{100} \cdot \sqrt{\frac{\text{size}_i}{\text{median\_size}}}
 $$
 
-where $\text{quality} = \text{completeness} - 5 \times \text{contamination}$ (CheckM2 estimates). The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
+where $\text{max\_sim}_i = \max_{r \in \text{reps}} \mathbf{e}_r \cdot \mathbf{e}_i$ is the dot-product similarity to the nearest current representative, and $\text{quality} = \text{completeness} - 5 \times \text{contamination}$ (CheckM2; defaults to 100 when unavailable). The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
 
 **Algorithm:**
-1. Start with the genome maximising $\text{isolation} \times \text{quality} \times \text{size}$ as the first representative
-2. Maintain $\text{max\_sim}[j] = \max_\text{reps} \, \mathbf{e}_\text{rep} \cdot \mathbf{e}_j$
-3. Repeat: add the top-$B = 16$ candidates per iteration (partial sort, single parallel pass over all $n$ genomes)
-4. Terminate when all non-excluded genomes have $\text{dist\_to\_nearest\_rep} < \theta$
+1. Seed: select the genome maximising $\text{isolation} \times (\text{quality}/100) \times \sqrt{\text{size}/\text{median\_size}}$ as the first representative
+2. Maintain $\text{max\_sim}[j]$ for all active (uncovered) genomes after each representative is added
+3. Each round: partial-sort the active set by fitness; promote the top-$B = 16$ genomes to representatives
+4. Remove newly covered genomes ($(1 - \text{max\_sim}_i) < \theta$) from the active set
+5. Terminate when the active set is empty, or the top candidate's angular distance $\arccos(\text{max\_sim})/\pi < \theta$
 
 Batching $B = 16$ candidates fuses 16 distance updates into one parallel pass, reducing OpenMP synchronisation overhead.
 
 ---
 
-## Phase 6: Union-Find Merge
+## Phase 6: Union-Find merge
 
 Quality weighting can place two representatives closer than intended. Representatives with embedding distance below $d_\text{min}$ are merged via [Union-Find](https://en.wikipedia.org/wiki/Disjoint-set_data_structure): the pair is collapsed to the survivor with higher $\text{quality} \times \text{size}$.
 
@@ -292,9 +293,9 @@ Merge candidates are found via HNSW search over the representative set. $d_\text
 
 ---
 
-## Phase 7: Borderline Verification
+## Phase 7: Borderline verification
 
-### Approximation Error
+### Approximation error
 
 Nyström embedding introduces geometric error. The implementation uses $\varepsilon = \min(3/\sqrt{d},\ 0.3)$ as an empirical error tolerance. A genome at embedding distance in
 
@@ -304,7 +305,7 @@ $$
 
 is borderline covered and verified by a direct sketch comparison.
 
-### OPH Sketch Jaccard Check
+### OPH sketch Jaccard check
 
 For each borderline-covered genome $G_i$:
 
@@ -322,7 +323,7 @@ This uses OPH sketch Jaccard ($m = 10{,}000$ bins), not exact ANI, with variance
 
 ---
 
-## n=2 Fast Path
+## n=2 fast path
 
 For taxa with exactly 2 genomes, the full pipeline is unnecessary. The outcome depends only on whether the two genomes are similar enough to collapse:
 
@@ -377,7 +378,7 @@ Typical values: $p \approx 512$, $m = 10{,}000$, $d \approx 64$–$256$. Embeddi
 
 ---
 
-## Implementation Notes
+## Implementation notes
 
 - **SIMD**: AVX2 in the OPH inner loop (32 bytes/cycle), anchor-slab Gram matrix (`_mm256_cmpeq_epi16`), and FPS update loops.
 - **OpenMP**: parallel OPH sketching, Gram matrix rows, FPS fitness/update loops, HNSW isolation queries.
