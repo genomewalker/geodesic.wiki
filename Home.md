@@ -9,5 +9,5 @@ Each genome is mapped to a point on a high-dimensional unit sphere via OPH sketc
 | Page | Contents |
 |------|----------|
 | [Background and Motivation](Background-and-Motivation) | The pan-genome framing; tiling sequence space; the Thomson problem analogy |
-| [Algorithm](ALGORITHM) | Full algorithm reference: OPH, Nyström spectral embedding, HNSW, Farthest Point Sampling, Union-Find Merge, borderline verification, ANI chain |
-| [Design Decisions](Design-Decisions) | Rationale for every tunable parameter: k=21, dim=256, m=10000, HNSW, DuckDB, n=2 fast path |
+| [Algorithm](ALGORITHM) | Full algorithm reference: OPH, Nyström spectral embedding, HNSW, Farthest Point Sampling, ANI chain, parameter choices |
+| [Contamination Detection](Contamination) | Isolation Forest scoring, chimera detection, CheckM2 and GUNC integration |
