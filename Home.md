@@ -10,4 +10,4 @@ Each genome is mapped to a point on a high-dimensional unit sphere via OPH sketc
 |------|----------|
 | [Background and Motivation](Background-and-Motivation) | The pan-genome framing; tiling sequence space; the Thomson problem analogy |
 | [Algorithm](ALGORITHM) | Full algorithm reference: OPH, Nyström spectral embedding, HNSW, Farthest Point Sampling, ANI chain, parameter choices |
-| [Contamination Detection](Contamination) | Isolation Forest scoring, chimera detection, CheckM2 and GUNC integration |
+| [Contamination Detection](Contamination) | NN-outlier flagging, k-mer diversity z-score, CheckM2 and GUNC integration |
