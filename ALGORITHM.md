@@ -120,7 +120,7 @@ The default is $k = 21$. The k-mer size determines how quickly Jaccard drops wit
 | 95%  | 0.282 | 0.205 | 0.114 |
 | 99%  | 0.741 | 0.680 | 0.578 |
 
-At 95–99% ANI (typical bacterial species), $k=21$ gives $J \in [0.205, 0.680]$ — sufficient for reliable ranking. Use `--sketch-k 16` for highly diverse taxa (ANI < 95%) where $k=21$ gives $J < 0.02$ and loses signal; use `--sketch-k 31` for clonal taxa (ANI > 99%) to spread compressed $J$ values apart.
+At 95–99% ANI (typical bacterial species), $k=21$ gives $J \in [0.205, 0.680]$, sufficient for reliable ranking. Use `--sketch-k 16` for highly diverse taxa (ANI < 95%) where $k=21$ gives $J < 0.02$ and loses signal; use `--sketch-k 31` for clonal taxa (ANI > 99%) to spread compressed $J$ values apart.
 
 The OPH direct Jaccard estimator (used in Phase 7) has standard deviation $\sqrt{J(1-J)/m}$, giving sub-0.2% ANI error at $m=10{,}000$ across the 90–99% ANI range:
 
@@ -136,7 +136,7 @@ The OPH direct Jaccard estimator (used in Phase 7) has standard deviation $\sqrt
 
 ### Motivation
 
-Exact pairwise Jaccard over $n$ genomes requires $O(n^2 m)$ operations — infeasible for $n = 10^5$. The [Nyström method](https://en.wikipedia.org/wiki/Nystr%C3%B6m_method) (Williams & Seeger 2001) approximates the $n \times n$ kernel matrix from a small anchor subset of size $p \ll n$. The dominant cost becomes $O(n \cdot p \cdot m)$ for the genome-to-anchor similarities.
+Exact pairwise Jaccard over $n$ genomes requires $O(n^2 m)$ operations, infeasible for $n = 10^5$. The [Nyström method](https://en.wikipedia.org/wiki/Nystr%C3%B6m_method) (Williams & Seeger 2001) approximates the $n \times n$ kernel matrix from a small anchor subset of size $p \ll n$. The dominant cost becomes $O(n \cdot p \cdot m)$ for the genome-to-anchor similarities.
 
 ### Anchor sampling
 
@@ -193,10 +193,10 @@ $$
 The embedding dimension $d$ is auto-selected as the smallest $d'$ such that the top $d'$ eigenvalues explain at least 95% of total non-negative variance:
 
 $$
-d = \min\!\left\{ d' :\ \frac{\displaystyle\sum_{i=p-d'+1}^{p} \lambda_i}{\displaystyle\sum_i \max(\lambda_i, 0)} \geq 0.95 \right\}
+d = \min\left\{ d' : \frac{\sum_{i=p-d'+1}^{p} \lambda_i}{\sum_i \max(\lambda_i, 0)} \geq 0.95 \right\}
 $$
 
-The projection matrix $W = U_{[:,\,\text{top-}d]} \cdot \text{diag}\!\left(\lambda_{\text{top-}d}^{-1/2}\right)$ maps genomes to $d$-dimensional unit vectors. For non-anchors:
+The projection matrix $W = U_d \cdot \text{diag}(\lambda_d^{-1/2})$, where $U_d$ and $\lambda_d$ are the top-$d$ eigenvectors and eigenvalues, maps genomes to $d$-dimensional unit vectors. For non-anchors:
 
 $$
 k_G[a] = J_1(G_i, \text{anchor}_a), \quad
@@ -269,17 +269,17 @@ For clonal taxa, $\text{NN}_{P95}$ is small and drives tighter representative sp
 **Fitness score.** Each genome is weighted by assembly quality and size to bias selection toward complete, uncontaminated assemblies:
 
 $$
-\text{fitness}(G_i) = (1 - \text{max\_sim}_i) \cdot \frac{\text{quality}_i}{100} \cdot \sqrt{\frac{\text{size}_i}{\text{median\_size}}}
+\text{fitness}(G_i) = (1 - s_i) \cdot \frac{\text{quality}_i}{100} \cdot \sqrt{\frac{L_i}{L_\text{med}}}
 $$
 
-where $\text{max\_sim}_i = \max_{r \in \text{reps}} \mathbf{e}_r \cdot \mathbf{e}_i$ is the dot-product similarity to the nearest current representative, and $\text{quality} = \text{completeness} - 5 \times \text{contamination}$ (CheckM2; defaults to 100 when unavailable). The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
+where $s_i = \max_{r \in R}\, \mathbf{e}_r \cdot \mathbf{e}_i$ is the highest dot-product similarity to any current representative, $L_i$ is genome length, $L_\text{med}$ is the taxon median genome length, and $\text{quality} = \text{completeness} - 5 \times \text{contamination}$ (CheckM2; defaults to 100 when unavailable). The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
 
 **Algorithm:**
-1. Seed: select the genome maximising $\text{isolation} \times (\text{quality}/100) \times \sqrt{\text{size}/\text{median\_size}}$ as the first representative
-2. Maintain $\text{max\_sim}[j]$ for all active (uncovered) genomes after each representative is added
+1. Seed: select the genome maximising $\text{isolation} \times (\text{quality}/100) \times \sqrt{L_i / L_\text{med}}$ as the first representative
+2. Maintain $s_j$ for all active (uncovered) genomes after each representative is added
 3. Each round: partial-sort the active set by fitness; promote the top-$B = 16$ genomes to representatives
-4. Remove newly covered genomes ($(1 - \text{max\_sim}_i) < \theta$) from the active set
-5. Terminate when the active set is empty, or the top candidate's angular distance $\arccos(\text{max\_sim})/\pi < \theta$
+4. Remove newly covered genomes ($(1 - s_i) < \theta$) from the active set
+5. Terminate when the active set is empty, or the top candidate's angular distance $\arccos(s_i)/\pi < \theta$
 
 Batching $B = 16$ candidates fuses 16 distance updates into one parallel pass, reducing OpenMP synchronisation overhead.
 
@@ -370,7 +370,7 @@ After degree normalisation, dot products approximate a normalised-graph similari
 | Eigendecomp | $K_\text{reg}$ ($p \times p$) | $O(p^3)$ |
 | Index | HNSW build | $O(nM \log n)$ |
 | Score | kNN isolation | $O(n \log n)$ |
-| Select | FPS batched ($B=16$) | $O(nrd/B)$ where $r$ = n\_reps |
+| Select | FPS batched ($B=16$) | $O(nrd/B)$ where $r$ = number of reps |
 | Merge | HNSW search + Union-Find | $O(r \log r)$ |
 | Verify | OPH sketch Jaccard | $O(n_\text{borderline} \cdot m)$ |
 
