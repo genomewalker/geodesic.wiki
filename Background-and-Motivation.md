@@ -4,7 +4,7 @@
 
 A bacterial species does not have a single genome. It has a [pan-genome](https://doi.org/10.1073/pnas.0506758102) (Tettelin et al. 2005): the union of all sequences present in any member of the species. Different strains carry different gene content, different alleles of shared genes, and different patterns of indels and substitutions. For short-read mapping to capture variant diversity, the reference set must *tile* the sequence space of the pan-genome at a resolution finer than the read length.
 
-Concretely: a strain at 94% ANI to all references shares on average ~94% of its k-mers with the best reference. At typical read lengths and mapping thresholds, many reads fail to map and variant calling misses real variants.
+Concretely: short-read mappers have a practical [mapping floor near 92% ANI](https://instrain.readthedocs.io/en/latest/important_concepts.html#b-ensure-that-genomes-aren-t-too-distinct-from-one-another) — below that, reads from divergent loci fail to align entirely. Because ANI is a genome-wide average, a reference at 95% ANI still has regions divergent enough to lose reads; a 3% buffer is needed to keep coverage uniform. A strain with no reference within 95% ANI will have systematically missing coverage and biased variant calls.
 
 The target is to ensure that **every genome in the collection is within some ANI threshold of at least one representative**. This is the [k-center problem](https://en.wikipedia.org/wiki/Metric_k-center): choose $k$ centres to minimise the maximum distance from any point to its nearest centre.
 
