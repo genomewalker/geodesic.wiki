@@ -24,7 +24,7 @@ Note: the Thomson problem minimises total electrostatic energy ($\sum_{i \neq j}
 
 ## Scale and the Sphere Approach
 
-The practical motivation was scale. The [GTDB](https://gtdb.ecogenomic.org) r220 release spans 5.2 million genome assemblies across 130,000 species-level taxa. For a species with $n = 100{,}000$ members, $O(n^2)$ pairwise ANI comparisons are infeasible.
+The practical motivation was scale. A full-scale run using [GTDB](https://gtdb.ecogenomic.org) r226 taxonomy spans 5.2 million genome assemblies — sourced from NCBI, [SPIRE](https://spire.embl.de), [MGnify](https://www.ebi.ac.uk/metagenomics) and other repositories — across 130,000 species-level taxa. For a species with $n = 100{,}000$ members, $O(n^2)$ pairwise ANI comparisons are infeasible.
 
 The sphere approach avoids all-vs-all pairwise comparisons. Each genome is sketched once and projected to a unit vector via [Nyström spectral embedding](https://en.wikipedia.org/wiki/Nystr%C3%B6m_method): the anchor Gram matrix is built from Jaccard similarities among a small anchor set ($n_\text{anchors} \ll n$), eigendecomposed once, and each remaining genome is projected into the same spectral basis at $O(n_\text{anchors})$ cost. Total comparison cost is $O(n_\text{anchors}^2 + n \cdot n_\text{anchors})$ — linear in $n$ for fixed anchor count — replacing the $O(n^2)$ all-pairs baseline. Representative selection then operates on precomputed embedding vectors via [HNSW](https://doi.org/10.1109/TPAMI.2018.2889473) (Malkov & Yashunin 2018), with OPH-sketch verification only for borderline pairs near the ANI threshold.
 
