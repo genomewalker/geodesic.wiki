@@ -8,7 +8,7 @@ Concretely: if a sequenced sample contains a strain at 94% ANI to all references
 
 The target is therefore to ensure that **every genome in the collection is within some distance threshold of at least one representative**. This is the k-center coverage problem in the metric space defined by genomic dissimilarity.
 
-## Pan-genome Openness
+## Pan-Genome Openness
 
 Species vary enormously in pan-genome openness. *Escherichia coli* is the canonical example: two strains can differ by 30% or more of their gene content while sharing a 16S rRNA identity above 97%. Accessory genome variation — virulence factors, antibiotic resistance genes, mobile elements — is clinically relevant but invisible to nucleotide-identity-only approaches.
 

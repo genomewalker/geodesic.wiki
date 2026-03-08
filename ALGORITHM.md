@@ -61,7 +61,7 @@ $$\Pr\!\left[\text{sig}_A[t] = \text{sig}_B[t]\right] = J(A, B) = \frac{|A \cap 
 
 where $A$ and $B$ are the sets of distinct canonical k-mers. Over $m$ bins, the fraction of collisions is an unbiased estimator of $J$ with approximate variance:
 
-$$\operatorname{Var}(\hat{J}) \approx \frac{J(1-J)}{m_\text{real}}$$
+$$\text{Var}(\hat{J}) \approx \frac{J(1-J)}{m_\text{real}}$$
 
 where $m_\text{real}$ is the number of bins that are real in at least one of $A$ or $B$. For complete bacterial genomes ($m_\text{real} \approx m = 10{,}000$), standard error is $< 0.01$ at $J = 0.3$. For incomplete MAGs with $m_\text{real} \ll m$, variance is higher.
 
@@ -84,7 +84,7 @@ $$K[i,j] = \frac{J_1(\text{anchor}_i, \text{anchor}_j) + J_2(\text{anchor}_i, \t
 
 For two independent $J$ estimators, averaging halves the variance:
 
-$$\operatorname{Var}\!\left(\frac{J_1 + J_2}{2}\right) = \frac{J(1-J)}{2\, m_\text{real}}$$
+$$\text{Var}\!\left(\frac{J_1 + J_2}{2}\right) = \frac{J(1-J)}{2\, m_\text{real}}$$
 
 **16-bit storage.** Each per-bin value (a uint32) is stored as a uint16 (low 16 bits), halving RAM: $10{,}000 \text{ bins} \times 2 \text{ bytes} = 20\ \text{KB}$ per genome. Truncation increases the probability of false matches. The [b-bit MinHash bias correction](https://dl.acm.org/doi/10.1145/1989323.1989399) (Li & König 2011) corrects the raw collision fraction:
 
@@ -162,7 +162,7 @@ $$d = \min\!\left\{ d' :\ \frac{\displaystyle\sum_{i=p-d'+1}^{p} \lambda_i}{\dis
 
 The projection matrix is:
 
-$$W = U_{[:,\,\text{top-}d]} \cdot \operatorname{diag}\!\left(\lambda_{\text{top-}d}^{-1/2}\right) \qquad [p \times d]$$
+$$W = U_{[:,\,\text{top-}d]} \cdot \text{diag}\!\left(\lambda_{\text{top-}d}^{-1/2}\right) \qquad [p \times d]$$
 
 Each genome $G_i$ is mapped to a $d$-dimensional unit vector. For anchors, the embedding vector is read directly from $K_\text{reg}$ (row $i$, already degree-normalised). For non-anchor genomes, sig1 is used to compute the genome-to-anchor similarity vector $\mathbf{k}_G$, which is then degree-normalised and projected:
 
@@ -256,7 +256,7 @@ For each borderline-covered genome $G_i$:
 1. Find the top-3 closest representatives by embedding dot product (linear scan over all current representatives). Three is a heuristic: if the embedding ranking is wrong, the true covering representative may not be among the top 3.
 2. For each candidate representative $R_k$, compute the dual-sketch averaged OPH Jaccard (sig2 is materialised on demand for both $G_i$ and all current representatives):
 $$J_\text{dual} = \frac{J(\text{sig1}_i,\ \text{sig1}_{R_k}) + J(\text{sig2}_i,\ \text{sig2}_{R_k})}{2}$$
-3. Convert: $d_\text{sketch} = \arccos\!\left(\operatorname{clamp}(J_\text{dual}, 0, 1)\right) / \pi$
+3. Convert: $d_\text{sketch} = \arccos\!\left(\min(1, \max(0, J_\text{dual}))\right) / \pi$
 4. Promote $G_i$ to representative only if all checked representatives satisfy $d_\text{sketch} \geq \theta$.
 5. Batch-update $\text{max\_sim}$ for all promoted genomes.
 

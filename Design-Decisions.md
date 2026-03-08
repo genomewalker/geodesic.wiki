@@ -4,7 +4,7 @@ This page documents the rationale for each tunable parameter in geodesic. Every 
 
 ---
 
-## k-mer Size: k=21 (default), k=31 (clonal), k=16 (diverse)
+## K-mer Size: k=21 (default), k=31 (clonal), k=16 (diverse)
 
 ### The Role of k
 
@@ -85,7 +85,7 @@ The Nyström embedding's job is to get nearest-neighbour ranking approximately r
 
 The OPH Jaccard estimator (exact counting of matching bins) has variance:
 
-$$\operatorname{Var}[\hat{J}] = \frac{J(1-J)}{m}, \qquad \sigma[\hat{J}] = \sqrt{\frac{J(1-J)}{m}}$$
+$$\text{Var}[\hat{J}] = \frac{J(1-J)}{m}, \qquad \sigma[\hat{J}] = \sqrt{\frac{J(1-J)}{m}}$$
 
 At 95% ANI with $k=21$, $J = 0.205$:
 
