@@ -193,7 +193,7 @@ $$
 The embedding dimension $d$ is auto-selected as the smallest $d'$ such that the top $d'$ eigenvalues explain at least 95% of total non-negative variance:
 
 $$
-d = \min\left\{ d' : \frac{\sum_{i=p-d'+1}^{p} \lambda_i}{\sum_i \max(\lambda_i, 0)} \geq 0.95 \right\}
+d = \min\lbrace d' : \frac{\sum_{i=p-d'+1}^{p} \lambda_i}{\sum_i \max(\lambda_i, 0)} \geq 0.95 \rbrace
 $$
 
 The projection matrix $W = U_d \cdot \text{diag}(\lambda_d^{-1/2})$, where $U_d$ and $\lambda_d$ are the top-$d$ eigenvectors and eigenvalues, maps genomes to $d$-dimensional unit vectors. For non-anchors:
@@ -269,10 +269,10 @@ For clonal taxa, $\text{NN}_{P95}$ is small and drives tighter representative sp
 **Fitness score.** Each genome is weighted by assembly quality and size to bias selection toward complete, uncontaminated assemblies:
 
 $$
-\text{fitness}(G_i) = (1 - s_i) \cdot \frac{\text{quality}_i}{100} \cdot \sqrt{\frac{L_i}{L_\text{med}}}
+\text{fitness}_i = (1 - s_i) \cdot \frac{q_i}{100} \cdot \sqrt{\frac{L_i}{L_m}}
 $$
 
-where $s_i = \max_{r \in R}\, \mathbf{e}_r \cdot \mathbf{e}_i$ is the highest dot-product similarity to any current representative, $L_i$ is genome length, $L_\text{med}$ is the taxon median genome length, and $\text{quality} = \text{completeness} - 5 \times \text{contamination}$ (CheckM2; defaults to 100 when unavailable). The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
+where $s_i = \max_{r \in R} \mathbf{e}_r \cdot \mathbf{e}_i$ is the dot-product similarity to the nearest current representative, $q_i$ is the CheckM2 quality score ($\text{completeness} - 5 \times \text{contamination}$; defaults to 100 when unavailable), $L_i$ is genome length, and $L_m$ is the taxon median genome length. The formal 2-approximation guarantee does not carry over to this weighted variant; coverage is evaluated empirically.
 
 **Algorithm:**
 1. Seed: select the genome maximising $\text{isolation} \times (\text{quality}/100) \times \sqrt{L_i / L_\text{med}}$ as the first representative
