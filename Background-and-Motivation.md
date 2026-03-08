@@ -1,6 +1,6 @@
 # Background and Motivation
 
-## The problem: tiling sequence space
+## The Problem: Tiling Sequence Space
 
 A bacterial species does not have a single genome. It has a [pan-genome](https://doi.org/10.1073/pnas.0506758102) (Tettelin et al. 2005): the union of all sequences present in any member of the species. Different strains carry different gene content, different alleles of shared genes, and different patterns of indels and substitutions. For short-read mapping to capture variant diversity, the reference set must *tile* the sequence space of the pan-genome at a resolution finer than the read length.
 
@@ -8,13 +8,13 @@ Concretely: short-read mappers have a practical [mapping floor near 92% ANI](htt
 
 The target is to ensure that **every genome in the collection is within some ANI threshold of at least one representative**. This is the [k-center problem](https://en.wikipedia.org/wiki/Metric_k-center): choose $k$ centres to minimise the maximum distance from any point to its nearest centre.
 
-## Pan-genome openness
+## Pan-Genome Openness
 
 Species vary enormously in pan-genome openness. *Escherichia coli* is the canonical example: two strains can differ by 30% or more of their gene content while sharing 16S rRNA identity above 97%. Accessory genome variation (virulence factors, antibiotic resistance genes, mobile elements) is clinically relevant but invisible to nucleotide-identity-only reference sets.
 
 The number of representatives needed scales with how broadly a species' genomes are distributed in sequence space. geodesic infers this directly from the data: after building the HNSW index, the 95th percentile of nearest-neighbour distances in embedding space captures the natural scale of within-species diversity and sets the FPS stopping threshold. More open pan-genomes have broader NN distance distributions and require more representatives; clonal populations with tight NN distances need few.
 
-## The Thomson problem analogy
+## The Thomson Problem Analogy
 
 The representative selection problem can be stated geometrically. Embed all genomes as points on a high-dimensional unit sphere $S^{d-1}$, where the angular distance between two points corresponds to genomic dissimilarity. The goal is to select $k$ points that best cover the sphere, ensuring every genome falls within some angular radius of its nearest representative.
 
@@ -22,7 +22,7 @@ The [Thomson problem](https://en.wikipedia.org/wiki/Thomson_problem) offers a us
 
 Note: the Thomson problem minimises total electrostatic energy ($\sum_{i \neq j} 1/r_{ij}$), not the k-center objective. The two problems have different solutions in general; the analogy holds as intuition, not as a mathematical equivalence.
 
-## Scale and the sphere approach
+## Scale and the Sphere Approach
 
 The practical motivation was scale. A full-scale run spans 5.2 million genome assemblies collected from NCBI, [SPIRE](https://spire.embl.de), [MGnify](https://www.ebi.ac.uk/metagenomics) and other repositories, mapped to the [GTDB](https://gtdb.ecogenomic.org) r226 taxonomy across 130,000 species-level taxa. For a species with $n = 100{,}000$ members, $O(n^2)$ pairwise ANI comparisons are infeasible.
 
