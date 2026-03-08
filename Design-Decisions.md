@@ -85,17 +85,23 @@ The Nyström embedding's job is to get nearest-neighbour ranking approximately r
 
 The OPH Jaccard estimator (exact counting of matching bins) has variance:
 
-$$\text{Var}[\hat{J}] = \frac{J(1-J)}{m}, \qquad \sigma[\hat{J}] = \sqrt{\frac{J(1-J)}{m}}$$
+$$
+\text{Var}[\hat{J}] = \frac{J(1-J)}{m}, \qquad \sigma[\hat{J}] = \sqrt{\frac{J(1-J)}{m}}
+$$
 
 At 95% ANI with $k=21$, $J = 0.205$:
 
-$$\sigma[\hat{J}] = \sqrt{\frac{0.205 \times 0.795}{m}} = \sqrt{\frac{0.163}{m}}$$
+$$
+\sigma[\hat{J}] = \sqrt{\frac{0.205 \times 0.795}{m}} = \sqrt{\frac{0.163}{m}}
+$$
 
 For $m=10{,}000$: $\sigma \approx 0.00404$ (0.40% in Jaccard units).
 
 The Mash formula converts Jaccard error to ANI error via the derivative $dJ/d\text{ANI}$:
 
-$$J = \frac{q}{2-q},\quad q = \text{ANI}^k \qquad \Rightarrow \qquad \frac{dJ}{d\text{ANI}} = \frac{2}{(2-q)^2} \times k \cdot \text{ANI}^{k-1}$$
+$$
+J = \frac{q}{2-q},\quad q = \text{ANI}^k \qquad \Rightarrow \qquad \frac{dJ}{d\text{ANI}} = \frac{2}{(2-q)^2} \times k \cdot \text{ANI}^{k-1}
+$$
 
 At ANI $= 0.95$, $k=21$: $q=0.341$, $dJ/d\text{ANI} = [2/2.754] \times [21 \times 0.341] = 5.47$.
 
