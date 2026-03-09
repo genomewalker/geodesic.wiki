@@ -8,10 +8,10 @@
 
 `geodesic` selects a diverse set of representative genomes per taxon for reference-based short-read mapping. It uses OPH sketching, Nyström spectral embedding, farthest-point sampling, Union-Find merge, and OPH-sketch verification to retain diversity while keeping every genome within an ANI threshold of its nearest representative.
 
-The pipeline has seven phases:
+The pipeline has eight phases:
 
 ```
-Sketch → Embed → Index → Score → Select → Merge → Verify
+Sketch → Embed → Index → Score → Select → Merge → Verify → Certify
 ```
 
 For taxa with exactly 2 genomes, the full pipeline is skipped; see [n=2 fast path](#n2-fast-path).
@@ -223,15 +223,15 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 
 ## Phase 3: HNSW index
 
-An [HNSW](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. Default parameters: $M = 48$, ef\_construction $= 400$, ef\_search $= 200$.
+An [HNSW](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. Default parameters: $M = 16$, ef\_construction $= 64$, ef\_search $= 50$.
 
 The index serves two purposes:
-- Computing isolation scores (Phase 4): finding the $k=10$ nearest neighbours of each genome
+- Computing isolation scores (Phase 4): finding the $k=10$ nearest neighbours of each genome and collecting k-NN edges for MST threshold derivation
 - Finding too-close representative pairs for merging (Phase 6)
 
 For $n \leq 50$ genomes, HNSW overhead exceeds $O(n^2)$ brute-force dot products; the brute-force path is used instead.
 
-**ef_search=15 for isolation scores.** Only approximate nearest-neighbour ordering is needed to compute mean distances; the reduced ef_search dramatically cuts computation time without affecting representative quality.
+**Reduced ef\_search for isolation scores.** Only approximate nearest-neighbour ordering is needed; ef\_search is set to $\max(50,\, \min(200,\, n/100))$ during the isolation pass, then restored. This cuts HNSW query time without affecting representative quality.
 
 ---
 
@@ -249,16 +249,27 @@ Higher isolation = more separated from neighbours = stronger candidate for a rep
 
 ### Diversity threshold
 
-The diversity threshold $\theta$ controls when FPS terminates. It is the minimum of:
-
-1. $\text{NN}_{P95}$: the 95th percentile of pairwise nearest-neighbour angular distances (typical separation in the taxon)
-2. $\theta_\text{ANI}$: the user ANI threshold converted to angular distance via the Mash formula
+The diversity threshold $\theta$ controls when FPS terminates. It is derived from the k-NN graph of the taxon, capped at the user ANI threshold:
 
 $$
-\theta = \min\!\left(\text{NN}_{P95},\ \frac{\arccos(J_\text{ANI})}{\pi}\right)
+\theta = \min\!\left(\theta_\text{MST},\ \frac{\arccos(J_\text{ANI})}{\pi}\right)
 $$
 
-For clonal taxa, $\text{NN}_{P95}$ is small and drives tighter representative spacing. For diverse taxa, the ANI threshold is the binding constraint.
+**$\theta_\text{MST}$: MST max-edge threshold.** After HNSW isolation-score computation, all k-NN edges are collected (with genomic outliers — isolation score $> \mu + 2\sigma$ — excluded). [Kruskal's algorithm](https://en.wikipedia.org/wiki/Kruskal%27s_algorithm) finds the minimum spanning tree of the remaining genomes. The longest MST edge $\theta_\text{MST}$ is the minimum angular distance at which the k-NN proximity graph becomes connected — the natural inter-strain scale of the taxon. This is the geodesic analog of the `binary_search_filter` in the original graph-based pipeline.
+
+For clonal taxa (tight NN distribution), $\theta_\text{MST}$ is small and drives more representatives. For diverse taxa, the ANI cap is the binding constraint. Outlier genomes are excluded from the MST to prevent contaminated assemblies from inflating $\theta_\text{MST}$ via long bridge edges.
+
+**Instability detection.** Three flags are computed after MST construction and logged as warnings:
+
+| Flag | Condition | Interpretation |
+|------|-----------|----------------|
+| `low_pair_count` | fewer than 20 non-outlier genomes | MST built on too few points; threshold unreliable |
+| `high_gap_ratio` | $\theta_\text{MST} / \text{NN}_{P50} > 5$ | bimodal gap — one long bridge edge dominates; MST may conflate two sub-populations |
+| `disconnected_mst` | MST has $> 1$ component | k-NN graph is not connected at its current density; threshold is a lower bound only |
+
+When any instability flag is set, a bimodal-aware valley finder (`find_diversity_threshold`) is run over the sorted k-NN edge distribution as a fallback. It locates the deepest valley between the two tallest peaks in the distance histogram; if no valley is found, it falls back to $\text{NN}_{P95}$.
+
+When $\theta_\text{MST}$ is unavailable (small-$n$ brute-force path), $\text{NN}_{P95}$ is used directly.
 
 ---
 
@@ -323,6 +334,32 @@ This uses OPH sketch Jaccard ($m = 10{,}000$ bins), not exact ANI, with variance
 
 ---
 
+## Phase 8: Universal OPH certification
+
+Phase 7 (borderline verification) only checks genomes near the embedding coverage boundary. Nyström approximation error is not uniform — it is larger for sparse genomes (MAGs, incomplete assemblies) whose k-mer sets differ substantially from the anchor sample. A genome that appears covered in embedding space may be genuinely uncovered in OPH sketch space.
+
+Phase 8 runs a universal coverage check over every non-representative genome.
+
+**J_cert threshold.** The OPH Jaccard equivalent of the user ANI threshold:
+
+$$
+q = \text{ANI}^k, \qquad J_\text{cert} = \frac{q}{2 - q}
+$$
+
+For the default threshold of 95% ANI with $k = 21$: $q \approx 0.341$, $J_\text{cert} \approx 0.212$.
+
+**Algorithm.** For each non-representative genome $G_i$ (excluding contamination-excluded genomes):
+
+1. **Fast path**: compute OPH Jaccard between $G_i$ and its assigned representative. If $J \geq J_\text{cert}$, genome is certified; continue.
+2. **Exhaustive scan**: if the fast path fails, compute OPH Jaccard against every representative. Reassign $G_i$ to the closest representative with $J \geq J_\text{cert}$.
+3. **Repair queue**: if no representative passes the threshold, $G_i$ is added to the repair queue and promoted to a new representative.
+
+The outer loop is parallelised with OpenMP (`schedule(dynamic, 256)`); each thread maintains a local repair queue merged after the barrier.
+
+**Coverage guarantee.** After Phase 8, every non-representative genome is within $J_\text{cert}$ OPH Jaccard of at least one representative, independent of Nyström approximation error. Because $J_\text{cert}$ is derived directly from the user ANI threshold via the Mash formula, this is an explicit sketch-space coverage guarantee. The remaining uncertainty is OPH estimation variance: $\sigma_J = \sqrt{J(1-J)/m} \approx 0.004$ at 95% ANI, corresponding to $< 0.1\%$ ANI error.
+
+---
+
 ## n=2 fast path
 
 For taxa with exactly 2 genomes, the full pipeline is unnecessary. The outcome depends only on whether the two genomes are similar enough to collapse:
@@ -369,10 +406,11 @@ After degree normalisation, dot products approximate a normalised-graph similari
 | Embed all | Nyström extension (sig1 only) | $O(npm)$ |
 | Eigendecomp | $K_\text{reg}$ ($p \times p$) | $O(p^3)$ |
 | Index | HNSW build | $O(nM \log n)$ |
-| Score | kNN isolation | $O(n \log n)$ |
+| Score | kNN isolation + MST (Kruskal) | $O(n \log n)$ |
 | Select | FPS batched ($B=16$) | $O(nrd/B)$ where $r$ = number of reps |
 | Merge | HNSW search + Union-Find | $O(r \log r)$ |
 | Verify | OPH sketch Jaccard | $O(n_\text{borderline} \cdot m)$ |
+| Certify | Universal OPH coverage check | $O(nm)$ fast path; $O(n \cdot r \cdot m)$ worst case |
 
 Typical values: $p \approx 512$, $m = 10{,}000$, $d \approx 64$–$256$. Embedding (Nyström extension) dominates for $n > 10{,}000$; FPS dominates for medium-size taxa.
 
