@@ -12,7 +12,7 @@ The target is to ensure that **every genome in the collection is within some ANI
 
 Species vary enormously in pan-genome openness. *Escherichia coli* is the canonical example: two strains can differ by 30% or more of their gene content while sharing 16S rRNA identity above 97%. Accessory genome variation (virulence factors, antibiotic resistance genes, mobile elements) is clinically relevant but invisible to nucleotide-identity-only reference sets.
 
-The number of representatives needed scales with how broadly a species' genomes are distributed in sequence space. geodesic infers this directly from the data: after building the HNSW index, the 95th percentile of nearest-neighbour distances in embedding space captures the natural scale of within-species diversity and sets the FPS stopping threshold. More open pan-genomes have broader NN distance distributions and require more representatives; clonal populations with tight NN distances need few.
+The number of representatives needed scales with how broadly a species' genomes are distributed in sequence space. geodesic infers this directly from the data: after building the HNSW k-NN index, it constructs a minimum spanning tree of the non-outlier genomes and uses the longest MST edge as the FPS stopping threshold. The MST max edge is the minimum angular distance at which the k-NN proximity graph becomes connected — the natural inter-strain scale. More open pan-genomes have broader MST edge distributions and require more representatives; clonal populations with tight distributions need few.
 
 ## The Thomson Problem Analogy
 

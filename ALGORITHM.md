@@ -267,7 +267,7 @@ For clonal taxa (tight NN distribution), $\theta_\text{MST}$ is small and drives
 | `high_gap_ratio` | $\theta_\text{MST} / \text{NN}_{P50} > 5$ | bimodal gap — one long bridge edge dominates; MST may conflate two sub-populations |
 | `disconnected_mst` | MST has $> 1$ component | k-NN graph is not connected at its current density; threshold is a lower bound only |
 
-When any instability flag is set, a bimodal-aware valley finder (`find_diversity_threshold`) is run over the sorted k-NN edge distribution as a fallback. It locates the deepest valley between the two tallest peaks in the distance histogram; if no valley is found, it falls back to $\text{NN}_{P95}$.
+When any instability flag is set, a warning is logged and the MST threshold is used as-is. Override with `--geodesic-diversity-threshold` if the inferred threshold is unsuitable for the taxon.
 
 When $\theta_\text{MST}$ is unavailable (small-$n$ brute-force path), $\text{NN}_{P95}$ is used directly.
 
