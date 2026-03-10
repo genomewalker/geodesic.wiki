@@ -226,7 +226,7 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 An [HNSW](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. Default parameters: $M = 16$, ef\_construction $= 64$, ef\_search $= 50$.
 
 The index serves two purposes:
-- Computing isolation scores (Phase 4): finding the $k=10$ nearest neighbours of each genome and collecting k-NN edges for MST threshold derivation
+- Computing isolation scores (Phase 4): finding the $k_\text{iso}=10$ nearest neighbours of each genome; collecting $k_\text{mst}$ edges per genome for MST threshold derivation
 - Finding too-close representative pairs for merging (Phase 6)
 
 For $n \leq 50$ genomes, HNSW overhead exceeds $O(n^2)$ brute-force dot products; the brute-force path is used instead.
@@ -239,10 +239,10 @@ For $n \leq 50$ genomes, HNSW overhead exceeds $O(n^2)$ brute-force dot products
 
 ### Isolation score
 
-For each genome $G_i$, the isolation score is the mean angular distance to its $k = 10$ nearest neighbours:
+For each genome $G_i$, the isolation score is the mean angular distance to its $k_\text{iso} = 10$ nearest neighbours:
 
 $$
-\text{isolation}(G_i) = \frac{1}{k} \sum_{j \in kNN(G_i)} \frac{\arccos(\mathbf{e}_i \cdot \mathbf{e}_j)}{\pi}
+\text{isolation}(G_i) = \frac{1}{k_\text{iso}} \sum_{j \in k_\text{iso}\text{NN}(G_i)} \frac{\arccos(\mathbf{e}_i \cdot \mathbf{e}_j)}{\pi}
 $$
 
 Higher isolation = more separated from neighbours = stronger candidate for a representative.
@@ -255,21 +255,33 @@ $$
 \theta = \min\!\left(\theta_\text{MST},\ \frac{\arccos(J_\text{ANI})}{\pi}\right)
 $$
 
-**$\theta_\text{MST}$: MST max-edge threshold.** After HNSW isolation-score computation, all k-NN edges are collected (with genomic outliers — isolation score $> \mu + 2\sigma$ — excluded). [Kruskal's algorithm](https://en.wikipedia.org/wiki/Kruskal%27s_algorithm) finds the minimum spanning tree of the remaining genomes. The longest MST edge $\theta_\text{MST}$ is the minimum angular distance at which the k-NN proximity graph becomes connected — the natural inter-strain scale of the taxon. This is the geodesic analog of the `binary_search_filter` in the original graph-based pipeline.
+**$\theta_\text{MST}$: MST max-edge threshold.** After the isolation-score pass, k-NN edges are collected (with genomic outliers — isolation score $> \mu + 2\sigma$ — excluded) and [Kruskal's algorithm](https://en.wikipedia.org/wiki/Kruskal%27s_algorithm) builds the minimum spanning tree of the remaining genomes. The longest MST edge $\theta_\text{MST}$ is the minimum angular distance at which the k-NN proximity graph becomes connected — the natural inter-strain scale of the taxon.
 
-**Kruskal's construction.** The k-NN edges are sorted in ascending order of angular distance. Union-Find processes them greedily, adding each edge only if it connects two previously disconnected components. The algorithm terminates as soon as a single component spans all non-outlier genomes; the edge that triggered this merge is $\theta_\text{MST}$ by construction — no post-hoc scan of the tree is needed.
+**Kruskal's construction.** The k-NN edges are sorted in ascending order of angular distance. Union-Find processes them greedily, adding each edge only if it connects two previously disconnected components. The algorithm terminates as soon as a single component spans all non-outlier genomes; the edge that triggered this merge is $\theta_\text{MST}$ by construction.
+
+**Adaptive $k_\text{mst}$.** Isolation scoring uses a fixed $k_\text{iso} = 10$ neighbours. MST edge collection uses a larger, size-adaptive budget:
+
+$$
+k_\text{mst} = \max\!\left(k_\text{iso},\ \min\!\left(50,\ \lfloor 2 \log_2 n \rfloor\right)\right)
+$$
+
+For large clonal species (e.g. $n = 233{,}000$: $k_\text{mst} = 35$; $n = 367{,}000$: $k_\text{mst} = 37$), this provides enough edges to connect pathotype sub-clusters that would remain disconnected at $k = 10$. Isolation scoring is unaffected.
 
 For clonal taxa (tight NN distribution), $\theta_\text{MST}$ is small and drives more representatives. For diverse taxa, the ANI cap is the binding constraint. Outlier genomes are excluded from the MST to prevent contaminated assemblies from inflating $\theta_\text{MST}$ via long bridge edges.
 
-**Instability detection.** Three flags are computed after MST construction and logged as warnings:
+**Instability detection.** Three flags are computed after MST construction:
 
-| Flag | Condition | Interpretation |
-|------|-----------|----------------|
-| `low_pair_count` | fewer than 20 non-outlier genomes | MST built on too few points; threshold unreliable |
-| `high_gap_ratio` | $\theta_\text{MST} / \text{NN}_{P50} > 5$ | bimodal gap — one long bridge edge dominates; MST may conflate two sub-populations |
-| `disconnected_mst` | MST has $> 1$ component | k-NN graph is not connected at its current density; threshold is a lower bound only |
+| Flag | Condition | Severity | Interpretation |
+|------|-----------|----------|----------------|
+| `low_pair_count` | fewer than 20 non-outlier genomes | warning | MST built on too few points; threshold unreliable |
+| `high_gap_ratio` | $\theta_\text{MST} / \text{NN}_{P95} > 5$ | warning | one long bridge edge dominates; MST may conflate sub-populations |
+| `disconnected_mst` | MST has $> 1$ component at $k_\text{iso}$ (not at adaptive $k_\text{mst}$) | warning | k-NN graph not connected; threshold is a lower bound |
 
-When any instability flag is set, a warning is logged and the MST threshold is used as-is. Override with `--geodesic-diversity-threshold` if the inferred threshold is unsuitable for the taxon.
+`high_gap_ratio` uses $\text{NN}_{P95}$ as denominator. Clonal taxa (e.g. *E. coli*, *S. enterica*) have $\text{NN}_{P50} \approx 0.003$ (intra-clone distances), which would produce false alarms when the MST bridge correctly captures an inter-pathotype gap; $\text{NN}_{P95}$ represents the upper bound of normal within-population variation and is a more robust reference.
+
+`disconnected_mst` is only raised when the graph remains disconnected even at the adaptive $k_\text{mst}$. A graph that is disconnected at $k_\text{iso}$ but connects at $k_\text{mst}$ logs an info message instead.
+
+When any warning flag is set, the MST threshold is used as-is. Override with `--geodesic-diversity-threshold` if the inferred threshold is unsuitable.
 
 When $\theta_\text{MST}$ is unavailable (small-$n$ brute-force path), $\text{NN}_{P95}$ is used directly.
 
@@ -408,7 +420,7 @@ After degree normalisation, dot products approximate a normalised-graph similari
 | Embed all | Nyström extension (sig1 only) | $O(npm)$ |
 | Eigendecomp | $K_\text{reg}$ ($p \times p$) | $O(p^3)$ |
 | Index | HNSW build | $O(nM \log n)$ |
-| Score | kNN isolation + MST (Kruskal) | $O(n \log n)$ |
+| Score | kNN isolation ($k_\text{iso}=10$) + MST (Kruskal, $k_\text{mst} \leq 50$) | $O(n \log n)$ |
 | Select | FPS batched ($B=16$) | $O(nrd/B)$ where $r$ = number of reps |
 | Merge | HNSW search + Union-Find | $O(r \log r)$ |
 | Verify | OPH sketch Jaccard | $O(n_\text{borderline} \cdot m)$ |
