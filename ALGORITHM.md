@@ -226,7 +226,7 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 An [HNSW](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. Default parameters: $M = 16$, ef\_construction $= 64$, ef\_search $= 50$.
 
 The index serves two purposes:
-- Computing isolation scores (Phase 4): finding the $k_\text{iso}=10$ nearest neighbours of each genome; collecting $k_\text{mst}$ edges per genome for MST threshold derivation
+- Computing isolation scores (Phase 4): finding the $k_\text{iso}=10$ nearest neighbours of each genome; collecting up to $K_\text{cap}$ edges per genome for the adaptive MST threshold derivation
 - Finding too-close representative pairs for merging (Phase 6)
 
 For $n \leq 50$ genomes, HNSW overhead exceeds $O(n^2)$ brute-force dot products; the brute-force path is used instead.
@@ -259,13 +259,15 @@ $$
 
 **Kruskal's construction.** The k-NN edges are sorted in ascending order of angular distance. Union-Find processes them greedily, adding each edge only if it connects two previously disconnected components. The algorithm terminates as soon as a single component spans all non-outlier genomes; the edge that triggered this merge is $\theta_\text{MST}$ by construction.
 
-**Adaptive $k_\text{mst}$.** Isolation scoring uses a fixed $k_\text{iso} = 10$ neighbours. MST edge collection uses a larger, size-adaptive budget:
+**Adaptive $k$ selection.** Isolation scoring uses a fixed $k_\text{iso}$ neighbours. MST edge collection uses a two-phase adaptive scan with budget $K_\text{cap} = \min(64, n-1)$.
 
-$$
-k_\text{mst} = \max\!\left(k_\text{iso},\ \min\!\left(50,\ \lfloor 2 \log_2 n \rfloor\right)\right)
-$$
+**Phase A — DSU connectivity scan.** The k-NN edges are added column by column, incrementing $k$ from 1 to $K_\text{cap}$. A Union-Find structure tracks component membership. The scan halts at the first $k$ for which the core k-NN graph (outliers excluded) becomes fully connected; this value is recorded as $k_\text{conn}$. If no $k \leq K_\text{cap}$ achieves connectivity (e.g. a taxon with genuine phylogenetic sub-lineages), $k_\text{conn} = -1$.
 
-For large clonal species (e.g. $n = 233{,}000$: $k_\text{mst} = 35$; $n = 367{,}000$: $k_\text{mst} = 37$), this provides enough edges to connect pathotype sub-clusters that would remain disconnected at $k = 10$. Isolation scoring is unaffected.
+**Phase B — Bottleneck stability probe.** Starting from $k_\text{conn}$ (or $K_\text{cap}$ if $k_\text{conn} = -1$), the bottleneck $B(k)$ — the MST max edge at a given $k$ — is evaluated at a probe ladder $\{1,2,3,4,6,8,12,16,24,32,48,64\}$ plus $K_\text{cap}$ as a reference value. The smallest $k$ in the ladder for which $B(k)$ is within 3% of $B(K_\text{cap})$ is taken as $k_\text{stable}$. Using $k_\text{conn}$ alone is insufficient: the first edge that connects the graph is often a brittle long-range bridge, giving an artificially elevated $B(k_\text{conn})$. The probe identifies the point at which the bottleneck has stabilised and further neighbours no longer change the MST max edge materially.
+
+The MST is then constructed at $k_\text{stable}$ edges per genome. For $k_\text{conn} = -1$ taxa, $k_\text{stable} = K_\text{cap}$ and per-component thresholds are used. Isolation scoring is unaffected.
+
+**Observed values.** *E. coli* 200 genomes: $k_\text{conn}=8$, $k_\text{stable}=24$, $K_\text{cap}=64$. *S. enterica* 2,000 genomes: $k_\text{conn}=-1$, $k_\text{stable}=64$.
 
 For clonal taxa (tight NN distribution), $\theta_\text{MST}$ is small and drives more representatives. For diverse taxa, the ANI cap is the binding constraint. Outlier genomes are excluded from the MST to prevent contaminated assemblies from inflating $\theta_\text{MST}$ via long bridge edges.
 
@@ -275,11 +277,11 @@ For clonal taxa (tight NN distribution), $\theta_\text{MST}$ is small and drives
 |------|-----------|----------|----------------|
 | `low_pair_count` | fewer than 20 non-outlier genomes | warning | MST built on too few points; threshold unreliable |
 | `high_gap_ratio` | $\theta_\text{MST} / \text{NN}_{P95} > 5$ | warning | one long bridge edge dominates; MST may conflate sub-populations |
-| `disconnected_mst` | MST has $> 1$ component at $k_\text{iso}$ (not at adaptive $k_\text{mst}$) | warning | k-NN graph not connected; threshold is a lower bound |
+| `disconnected_mst` | MST has $> 1$ component at $k_\text{iso}$ (not at adaptive $k_\text{stable}$) | warning | k-NN graph not connected; threshold is a lower bound |
 
 `high_gap_ratio` uses $\text{NN}_{P95}$ as denominator. Clonal taxa (e.g. *E. coli*, *S. enterica*) have $\text{NN}_{P50} \approx 0.003$ (intra-clone distances), which would produce false alarms when the MST bridge correctly captures an inter-pathotype gap; $\text{NN}_{P95}$ represents the upper bound of normal within-population variation and is a more robust reference.
 
-`disconnected_mst` is only raised when the graph remains disconnected even at the adaptive $k_\text{mst}$. A graph that is disconnected at $k_\text{iso}$ but connects at $k_\text{mst}$ logs an info message instead.
+`disconnected_mst` is only raised when the graph remains disconnected even at the adaptive $k_\text{stable}$ (i.e., $k_\text{conn} = -1$). A graph that is disconnected at $k_\text{iso}$ but connects before $K_\text{cap}$ logs an info message instead.
 
 When any warning flag is set, the MST threshold is used as-is. Override with `--geodesic-diversity-threshold` if the inferred threshold is unsuitable.
 
@@ -420,7 +422,7 @@ After degree normalisation, dot products approximate a normalised-graph similari
 | Embed all | Nyström extension (sig1 only) | $O(npm)$ |
 | Eigendecomp | $K_\text{reg}$ ($p \times p$) | $O(p^3)$ |
 | Index | HNSW build | $O(nM \log n)$ |
-| Score | kNN isolation ($k_\text{iso}=10$) + MST (Kruskal, $k_\text{mst} \leq 50$) | $O(n \log n)$ |
+| Score | kNN isolation ($k_\text{iso}$) + adaptive DSU scan + MST (Kruskal, $k_\text{stable} \leq K_\text{cap}$) | $O(n \log n)$ |
 | Select | FPS batched ($B=16$) | $O(nrd/B)$ where $r$ = number of reps |
 | Merge | HNSW search + Union-Find | $O(r \log r)$ |
 | Verify | OPH sketch Jaccard | $O(n_\text{borderline} \cdot m)$ |
