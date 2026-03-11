@@ -6,7 +6,7 @@ geodesic identifies potentially contaminated and chimeric assemblies before repr
 
 ## Why this matters
 
-A contaminated assembly (chimeric sequences from two distinct organisms) has a k-mer composition reflecting both parents. Its embedding vector lands in an anomalous region of the sphere, distant from the species centroid and from other members of the taxon. If selected as a representative, it would anchor reads from neither parent organism reliably.
+A contaminated or chimeric assembly contains sequence from multiple lineages and looks artificially "diverse" — its k-mer composition reflects both parents, pushing it far from other taxon members in embedding space. If selected as a representative, reads from neither lineage map cleanly: species abundance is smeared across clades, lineage-specific loci lose coverage, and variant calls become unreliable. Worse, diversity-maximising selection actively favours such assemblies because they appear to fill underrepresented parts of sequence space. Contamination filtering protects the biological meaning of the representative set.
 
 ---
 
@@ -27,13 +27,13 @@ Six per-genome signals are computed and stored in the `contamination_candidates`
 
 ## Flagging criterion
 
-A genome is excluded from representative selection when `nn_outlier = TRUE`. The threshold is derived from the taxon's isolation score distribution:
+A genome is excluded from representative selection when `nn_outlier = TRUE`. The threshold is derived from a FastMCD robust location/scale estimate of the taxon's isolation score distribution (minimum-variance $h$-subset, $h = \lceil 0.75n \rceil$, breakdown point ~25%):
 
 $$
-\text{threshold} = \mu_\text{iso} + z \cdot \sigma_\text{iso}
+\text{threshold} = \mu_\text{MCD} + z \cdot \sigma_\text{MCD}
 $$
 
-where $\mu_\text{iso}$ and $\sigma_\text{iso}$ are the taxon mean and standard deviation of `isolation_score` across all genomes, and $z$ is the z-score threshold (default 2.0, configurable via `--z-threshold`).
+where $\mu_\text{MCD}$ and $\sigma_\text{MCD}$ are the FastMCD location and scale, and $z$ is configurable via `--z-threshold` (default 2.0). FastMCD is used instead of ordinary mean/SD because contaminated genomes form a long right tail in the isolation score distribution; including them in the estimator would inflate $\sigma$ and raise the threshold, masking the very outliers we want to detect.
 
 Genomes with `isolation_score > threshold` have anomalously large mean distance to their nearest neighbours in embedding space, the primary signal of taxonomic misassignment or cross-species contamination. Their fitness is set to zero: they cannot be selected as representatives but remain in the output assigned to their nearest representative.
 

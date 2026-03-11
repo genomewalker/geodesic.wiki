@@ -10,9 +10,9 @@ The target is to ensure that **every genome in the collection is within some ANI
 
 ## Pan-Genome Openness
 
-Species vary enormously in pan-genome openness. *Escherichia coli* is the canonical example: two strains can differ by 30% or more of their gene content while sharing 16S rRNA identity above 97%. Accessory genome variation (virulence factors, antibiotic resistance genes, mobile elements) is clinically relevant but invisible to nucleotide-identity-only reference sets.
+Species vary enormously in how broadly their genomes are distributed across sequence space. *Escherichia coli* is the canonical example of an open pan-genome: two strains can differ by 30% or more of their gene content while sharing 16S rRNA identity above 97%. Accessory genome variation — virulence factors, antibiotic resistance genes, mobile elements — is clinically relevant but invisible to a single-reference mapping strategy.
 
-The number of representatives needed scales with how broadly a species' genomes are distributed in sequence space. geodesic infers this directly from the data: after building the HNSW k-NN index, it constructs a minimum spanning tree of the non-outlier genomes and uses the longest MST edge as the FPS stopping threshold. The MST max edge is the minimum angular distance at which the k-NN proximity graph becomes connected — the natural inter-strain scale. More open pan-genomes have broader MST edge distributions and require more representatives; clonal populations with tight distributions need few.
+This openness directly determines how many representatives are needed. geodesic measures it from the data: after building the HNSW k-NN graph, it constructs the minimum spanning tree of the non-outlier genomes and takes the longest MST edge as the FPS stopping threshold. That edge is the minimum angular distance at which the proximity graph becomes connected — the natural inter-strain scale of the taxon. Open pan-genomes have long MST bottleneck edges and produce more representatives; tight clonal populations have short edges and need few. No fixed parameter is required; the right number of representatives falls out of the structure of the data.
 
 ## The Thomson Problem Analogy
 

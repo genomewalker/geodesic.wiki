@@ -372,7 +372,7 @@ For the default threshold of 95% ANI with $k = 21$: $q \approx 0.341$, $J_\text{
 
 The outer loop is parallelised with OpenMP (`schedule(dynamic, 256)`); each thread maintains a local repair queue merged after the barrier.
 
-**Coverage guarantee.** After Phase 8, every non-representative genome is within $J_\text{cert}$ OPH Jaccard of at least one representative, independent of Nyström approximation error. Because $J_\text{cert}$ is derived directly from the user ANI threshold via the Mash formula, this is an explicit sketch-space coverage guarantee. The remaining uncertainty is OPH estimation variance: $\sigma_J = \sqrt{J(1-J)/m} \approx 0.004$ at 95% ANI, corresponding to $< 0.1\%$ ANI error.
+**Coverage guarantee.** After Phase 8, every non-representative genome is within $J_\text{cert}$ OPH Jaccard of at least one representative, independent of Nyström approximation error. Because $J_\text{cert}$ is derived directly from the user ANI threshold via the Mash formula, this is an explicit sketch-space coverage guarantee. The remaining uncertainty is OPH estimation variance: $\sigma_J = \sqrt{J(1-J)/m} \approx 0.004$ at 95% ANI, corresponding to $< 0.1\%$ ANI error near the default threshold with dense assemblies. Sparse genomes (low $m_\text{real}$) have higher variance and looser guarantees.
 
 ---
 
