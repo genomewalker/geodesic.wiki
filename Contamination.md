@@ -1,6 +1,6 @@
-# Contamination detection
+# Outlier detection
 
-geodesic identifies potentially contaminated and chimeric assemblies before representative selection. Contaminated genomes receive a fitness score of zero, excluding them from being chosen as representatives while still assigning them to the nearest representative in the output.
+geodesic identifies potential outlier and chimeric assemblies before representative selection. Outlier genomes receive a fitness score of zero, excluding them from being chosen as representatives while still assigning them to the nearest representative in the output.
 
 ---
 
@@ -12,7 +12,7 @@ A contaminated or chimeric assembly contains sequence from multiple lineages and
 
 ## Detection signals
 
-Six per-genome signals are computed and stored in the `contamination_candidates` table:
+Six per-genome signals are computed and stored in the `outlier_candidates` table:
 
 | Signal | Description |
 |--------|-------------|
@@ -89,7 +89,7 @@ Pass GUNC output with `--gunc-scores gunc_output.tsv`. Genomes with `pass.GUNC =
 
 ## Output
 
-The `_contamination.tsv` file contains all flagged candidates with columns:
+The `_outliers.tsv` file contains all flagged candidates with columns:
 
 ```
 taxonomy  accession  nn_outlier  isolation_score  kmer_div_zscore  genome_size_zscore  centroid_distance  anomaly_score  genome_length_bp  n_contigs  margin_to_threshold  flag_reason

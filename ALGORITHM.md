@@ -17,7 +17,7 @@ Sketch → Embed → Index → Score → Select → Merge → Verify → Certify
 
 | Phase | Name | What it does |
 |-------|------|-------------|
-| 1 | Sketch | Hash each genome's k-mers into a compact fingerprint (OPH signature) |
+| 1 | Sketch | Read pre-computed OPH signatures from the genopack archive (stored at multiple k-mer sizes; auto-calibration selects k and m per taxon) |
 | 2 | Embed | Project all genomes onto a unit sphere using a small anchor subset (Nyström) |
 | 3 | Index | Build an approximate nearest-neighbour index (HNSW) over the sphere |
 | 4 | Score | Measure how isolated each genome is; infer the taxon's natural diversity scale from an MST |
@@ -34,7 +34,7 @@ For taxa with exactly 2 genomes, the full pipeline is skipped; see [n=2 fast pat
 
 ### One-permutation hashing
 
-For each genome, geodesic computes a [One-Permutation Hash (OPH)](https://papers.nips.cc/paper/2012/hash/eaa32c96f620053cf442ad32258076b9-Abstract.html) signature of $m$ bins using k-mers of length $k$. Both parameters are chosen by auto-calibration from sampled genome pairs (see Phase 1 calibration below); the default tier for 95–99% ANI taxa uses $m = 10{,}000$ and $k = 21$. The calibration first-pass sketch uses $m = 4{,}096$.
+For each genome, geodesic reads a pre-computed [One-Permutation Hash (OPH)](https://papers.nips.cc/paper/2012/hash/eaa32c96f620053cf442ad32258076b9-Abstract.html) signature from the genopack archive. The archive stores OPH signatures at multiple k-mer sizes (e.g. $k \in \{16, 21, 31\}$, $m = 10{,}000$ bins per size). Auto-calibration (`--geodesic-auto-calibrate`, on by default) selects the appropriate k and m from a small sample of genome pairs; the default tier for 95–99% ANI taxa uses $m = 10{,}000$ and $k = 21$. The calibration first-pass sketch uses $m = 4{,}096$.
 
 **Canonical k-mer selection.** For each position in the genome, both the forward k-mer and its reverse complement are encoded as a 64-bit integer (2 bits per base, A=0/C=1/G=2/T=3). The canonical k-mer is the lexicographic minimum of the two encodings, selected by a branchless comparison:
 
@@ -54,7 +54,7 @@ h = wymix(canonical XOR (seed + P0),  canonical XOR P1)
     wymix(a, b) = lo64(a*b) XOR hi64(a*b)
 ```
 
-sig1 uses seed = 42, sig2 uses seed = 1337. Both the bin index and the per-bin value are derived from this one hash:
+sig1 uses seed = `--seed` (default 42), sig2 uses seed = 1337. Both the bin index and the per-bin value are derived from this one hash:
 
 $$
 t = \left\lfloor \frac{h \cdot m}{2^{64}} \right\rfloor, \qquad \mathrm{sig}[t] = \min\!\left(\mathrm{sig}[t],\ \mathrm{hi32}(h)\right)
@@ -91,7 +91,7 @@ where $m_{\mathrm{real}}$ is the number of bins that are real in at least one of
 
 ### Dual OPH sketches
 
-Two independent OPH signatures (sig1, sig2) are computed per genome using seeds 42 and 1337. The anchor Gram matrix uses dual-sketch averaged Jaccard (see Phase 2):
+Two independent OPH signatures (sig1, sig2) are read per genome; sig1 was computed with seed `--seed` (default 42), sig2 always with seed 1337. The anchor Gram matrix uses dual-sketch averaged Jaccard (see Phase 2):
 
 $$
 K[i,j] = \frac{J_1(\mathrm{anchor}_i, \mathrm{anchor}_j) + J_2(\mathrm{anchor}_i, \mathrm{anchor}_j)}{2}
@@ -109,7 +109,7 @@ $$
 \hat{J}_{\mathrm{corr}} = \max\!\left(0,\ \frac{\hat{J}_{\mathrm{raw}} - 2^{-16}}{1 - 2^{-16}}\right)
 $$
 
-**Lazy sig2 materialisation.** sig2 is materialised on demand only for anchor genomes and borderline verification candidates. Non-anchor Nyström extension uses sig1 only. Decompressed FASTA buffers are cached in memory so anchor sig2 materialisation avoids a second NFS read.
+**Lazy sig2 loading.** sig2 is loaded from the genopack archive on demand only for anchor genomes and borderline verification candidates. Non-anchor Nyström extension uses sig1 only.
 
 ### Fill fraction
 
@@ -132,17 +132,7 @@ The default is $k = 21$. The k-mer size determines how quickly Jaccard drops wit
 | 95%  | 0.282 | 0.205 | 0.114 |
 | 99%  | 0.741 | 0.680 | 0.578 |
 
-At 95–99% ANI (typical bacterial species), $k=21$ gives $J \in [0.205, 0.680]$, sufficient for reliable ranking. Use `--sketch-k 16` for highly diverse taxa (ANI < 95%) where $k=21$ gives $J < 0.02$ and loses signal; use `--sketch-k 31` for clonal taxa (ANI > 99%) to spread compressed $J$ values apart.
-
-**Auto-calibration tiers.** When `--auto-calibrate` is active (default), a first-pass sketch at $m=4{,}096$, $k=21$ is computed for up to 50 sampled genome pairs. The P95 pairwise ANI determines the final tier:
-
-| P95 ANI of sample | Tier | $k$ | $m$ | $d_{\mathrm{cfg}}$ |
-|-------------------|------|-----|-----|---------------------|
-| ≥ 99%             | Very clonal | 31 | 20,000 | 512 |
-| 95–99%            | Typical (default) | 21 | 10,000 | 256 |
-| < 95%             | Very diverse | 16 | 5,000 | 128 |
-
-When auto-calibration is disabled or the taxon has fewer than 50 genomes, the defaults from config apply (typically $k=21$, $m=10{,}000$, $d=256$).
+At 95–99% ANI (typical bacterial species), $k=21$ gives $J \in [0.205, 0.680]$, sufficient for reliable ranking. Use `--geodesic-kmer-size 16` for highly diverse taxa (ANI < 95%) where $k=21$ gives $J < 0.02$ and loses signal; use `--geodesic-kmer-size 31` for clonal taxa (ANI > 99%) to spread compressed $J$ values apart.
 
 The OPH direct Jaccard estimator (used in Phase 7) has standard deviation $\sqrt{J(1-J)/m}$, giving sub-0.2% ANI error at $m=10{,}000$ across the 90–99% ANI range:
 
@@ -245,7 +235,7 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 
 ## Phase 3: HNSW index
 
-A [Hierarchical Navigable Small World (HNSW)](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. HNSW is a graph-based approximate nearest-neighbour structure that supports sub-linear query time by navigating a layered proximity graph from coarse to fine resolution. Default parameters: $M = 16$, ef\_construction $= 64$, ef\_search $= 50$.
+A [Hierarchical Navigable Small World (HNSW)](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. HNSW is a graph-based approximate nearest-neighbour structure that supports sub-linear query time by navigating a layered proximity graph from coarse to fine resolution. Default parameters: $M = 48$, ef\_construction $= 400$, ef\_search $= 50$.
 
 The index serves two purposes:
 - Computing isolation scores (Phase 4): finding the $k_{\mathrm{iso}}=10$ nearest neighbours of each genome; collecting up to $K_{\mathrm{cap}}$ edges per genome for the adaptive MST threshold derivation
@@ -354,7 +344,7 @@ Batching $B = 16$ candidates fuses 16 distance updates into one parallel pass, r
 
 Quality weighting can place two representatives closer than intended. Representatives with embedding distance below $d_{\mathrm{min}}$ are merged via [Union-Find](https://en.wikipedia.org/wiki/Disjoint-set_data_structure): the pair is collapsed to the survivor with higher $\mathrm{quality} \times \mathrm{size}$.
 
-Merge candidates are found via HNSW search over the representative set. $d_{\mathrm{min}} = \min(\mathrm{NN}_{P5},\ \theta / 2)$.
+Merge candidates are found via HNSW search over the representative set. $d_{\mathrm{min}} = \min(\mathrm{NN}_{P5},\ \theta / 4)$.
 
 ---
 
@@ -456,6 +446,29 @@ $$
 
 After degree normalisation, dot products approximate a normalised-graph similarity rather than raw Jaccard. Phase 7 corrects borderline decisions back to sketch Jaccard space.
 
+### K-mer size pre-probe
+
+Before loading all $n$ sketches, geodesic runs a lightweight pre-probe (`probe_taxon_kmer`) to determine which stored k-mer size best matches the taxon's diversity:
+
+1. Sample up to $\min(300,\ n/5)$ genomes at uniform stride.
+2. Load their OPH sketches at the largest available k (e.g. $k=31$) using only 500 bins.
+3. Compute all-pairs OPH Jaccard dissimilarity $d_{ij} = 1 - J_{ij}$ among the probe set; record each genome's nearest-neighbour distance $d_i^{\mathrm{nn}} = \min_{j \ne i} d_{ij}$.
+4. Compute $p_5$ and $p_{95}$ of the NN distribution. Apply the selection rule:
+
+| $p_{95}$ | selected k | taxon regime |
+|----------|-----------|--------------|
+| $< 0.002$ | 31 | clonal / near-identical strains |
+| $< 0.010$ | 21 | moderate intra-species diversity |
+| $\geq 0.010$ | 16 | diverse or cross-species taxa |
+
+Safety: if $k = 16$ was selected but $p_5 < 0.010$ (mixed clonal + diverse), falls back to $k = 21$.
+
+The thresholds follow from the OPH Jaccard ↔ ANI table above: at $k = 31$, $d = 0.010$ corresponds to $J = 0.990$, which via the Mash formula gives ANI $\approx 99.97\%$ — the boundary between clonal and moderately diverse taxa. At $k = 31$, $d = 0.002$ ($J = 0.998$) is the near-identical threshold ($\mathrm{ANI} \gtrsim 99.99\%$).
+
+If the taxon has fewer than 20 genomes, or the archive stores only one k, the probe is skipped and the configured default ($k = 21$) is used.
+
+After Phase 4 (Score), geodesic may additionally call `maybe_reselect_k` if the post-embedding $p_{95}$ nearest-neighbour distance warrants a different k, triggering a full re-embedding with the new k.
+
 ---
 
 ## Complexity
@@ -481,7 +494,7 @@ Typical values: $p \approx 512$, $m \in \{5{,}000,\, 10{,}000,\, 20{,}000\}$ (ti
 
 - **SIMD**: AVX2 in the OPH inner loop (32 bytes/cycle), anchor-slab Gram matrix (`_mm256_cmpeq_epi16`), and FPS update loops.
 - **OpenMP**: parallel OPH sketching, Gram matrix rows, FPS fitness/update loops, HNSW isolation queries.
-- **DuckDB**: all results persisted incrementally; interrupted runs resume by skipping completed taxa (`SELECT 1 FROM results WHERE taxonomy = ?`).
+- **GEODF**: results written to flat binary file; interrupted runs resume via GEODF crash recovery.
 - **Anchor slab**: anchor signatures ($p \times m \times 2$ bytes, e.g. $512 \times 4{,}096 \times 2 = 4\ \mathrm{MB}$ at the medium tier or $512 \times 10{,}000 \times 2 \approx 10\ \mathrm{MB}$ at the typical tier) packed into a contiguous aligned buffer for cache-friendly Gram matrix computation.
 - **Producer-consumer I/O**: genome decompression overlapped with k-mer computation via bounded semaphore.
 - **Async DB writer**: taxon results are pushed to a `AsyncDBWriter` background thread that micro-batches writes (up to 500 taxa or 100,000 rows per transaction, flushed every 500 ms or when the batch fills). This decouples DB I/O from the compute workers; the queue capacity is 2,000 pending payloads before back-pressure kicks in.
