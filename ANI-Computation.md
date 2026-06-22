@@ -16,6 +16,74 @@ materialise genomes on disk.
 
 ---
 
+## Implementation
+
+`geodesic ani` is a purpose-built FracMinHash ANI engine tightly integrated with
+the genopack archive format. It shares the same algorithmic core as
+[skani](https://github.com/bluenote-1577/skani) but is designed for zero-disk-I/O
+operation against large pre-built archives.
+
+### k-mer encoding and hashing
+
+Each FASTA position is encoded as a canonical 2-bit k-mer (forward vs.
+reverse-complement minimum). The rolling hash uses an ntHash-style update
+function: constant-time per position with no re-hashing of the full k-mer window.
+
+### Subsampling: Lemire fast-divisibility
+
+A k-mer enters the sketch when `hash % c == 0`. Rather than a hardware `div`
+instruction, the code uses Lemire's fast-divisibility trick:
+
+```
+h % c == 0  iff  (h & mask2) == 0  &&  h * c_inv <= UINT64_MAX / c_odd
+```
+
+where `c_odd = c >> trailing_zeros(c)` (odd part of `c`), `mask2 = (1 << trailing_zeros(c)) - 1`
+(low-bit mask for the power-of-2 factor), and `c_inv = c_odd⁻¹ mod 2⁶⁴` computed
+by six Newton–Raphson steps (`x ← x(2 − c·x)` mod 2⁶⁴).
+
+The check is two multiplies and two comparisons — ~4× faster than a hardware `div`
+on modern CPUs. The expected sketch size is `genome_length / c`, matching skani's `-c`
+compression parameter. Default: `c = 125` (sketch ~32k hashes for a 4 Mb genome).
+
+### All-pairs intersection: AVX2 merge
+
+Each sketch is a sorted array of 64-bit hashes. Pairwise ANI is computed from
+the sorted-set intersection size via a two-pointer merge, auto-vectorised with
+AVX2 SIMD on x86: 8 × 64-bit comparisons per cycle. The merge produces
+intersection size, union size, and both directional containments in a single pass.
+
+### Integration advantage over standalone skani
+
+| | `geodesic ani` | skani |
+|---|---|---|
+| Input | Accession list; FASTAs read from genopack archive | FASTA files on disk |
+| Disk I/O | None (in-memory shard reader) | Reads and decompresses every input file |
+| Temp files | None | Optional sketch cache |
+| AF semantics | `af = intersection / min(sketch_a, sketch_b)` — same as skani | Same |
+| Parallelism | Per-pair work-stealing thread pool | Per-genome thread pool |
+| Pack integration | Direct; accessions not in the pack are silently skipped with a count | Requires file paths |
+
+The elimination of disk I/O is the primary throughput advantage for archive-resident genomes.
+On a shared-filesystem cluster where FASTA decompression is I/O bound, `geodesic ani`
+avoids the decompression bottleneck entirely: the shard reader returns raw FASTA bytes from
+the mmap'd archive in ~1 µs per genome regardless of genome count.
+
+### GTDB r232 representative validation (measured)
+
+Inter-representative all-pairs ANI for three gut species (500 reps each → ~125k pairs/taxon),
+run as part of the r232 dereplication validation on 48 threads:
+
+| Taxon | Reps sampled | Pairs | Wall time |
+|---|---:|---:|---:|
+| *Bifidobacterium longum* | 500 | 124,750 | < 2 min |
+| *Phocaeicola vulgatus* | 500 | 124,750 | < 2 min |
+| *Roseburia rectalis* | 492 | 120,786 | < 2 min |
+
+All three taxa completed back-to-back in a single job under 10 minutes total on 48 cores.
+
+---
+
 ## `geodesic ani`
 
 Computes pairwise FracMinHash ANI between genomes in a pack.
@@ -215,3 +283,24 @@ tolerance of the FracMinHash ANI that `geodesic ani` reports.
 
 See the [Algorithm reference](ALGORITHM) for the full OPH derivation and the
 k-mer/ANI accuracy tables.
+
+---
+
+## ANI formula
+
+The Mash formula used throughout geodesic:
+
+$$\mathrm{ANI} = \left(\frac{2J}{1+J}\right)^{1/k} \times 100$$
+
+where $J$ is the (b-bit-corrected) OPH Jaccard similarity. The $2J/(1+J)$ term converts
+union-based Jaccard to the containment-symmetric form under the Mash model; it is the
+correct transformation for sketch-based estimators.
+
+All internal ANI threshold conversions use $q = (\mathrm{ANI}/100)^k$ (ANI as a
+fraction 0–1, not percent) to avoid unit errors at the certification step.
+
+**Estimator context.** FracMinHash (`geodesic ani`) and skani use k-mer Jaccard;
+fastANI uses fragmented alignment. Sketch-based methods systematically produce slightly
+lower ANI values than alignment-based methods for the same genome pair — this is expected
+behaviour, not a calibration error. Use `geodesic validate-ani` to quantify the OPH
+sketch error on your specific collection.
