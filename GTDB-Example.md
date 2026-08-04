@@ -162,7 +162,24 @@ geodesic derep \
     --pack gtdb_r232.gpk \
     --threads 24 \
     -p gtdb_r232 \
-    --emit-gpd \
+    --emit-gpd gtdb_r232.gpd \
+    --lock-output gtdb_r232.lock
+```
+
+The default output is **self-describing** (geodesic v1.2.0): each `derep_genomes.tsv` row carries
+`quality_tier`, `contam_D`, and `is_singleton`, so you keep every lineage and apply any quality policy
+as a reproducible filter (see [Result](#result)). For a strict quality bar that hard-excludes LQ
+genomes from the candidate pool at derep time, add `--skip-lq` — no external tool needed, provided the
+pack was scored by `genopack check --markers`:
+
+```bash
+geodesic derep \
+    -g accessions.txt \
+    --pack gtdb_r232.gpk \
+    --skip-lq \
+    --threads 24 \
+    -p gtdb_r232 \
+    --emit-gpd gtdb_r232.gpd \
     --lock-output gtdb_r232.lock
 ```
 
@@ -175,7 +192,7 @@ geodesic derep \
     --threads 24 \
     -p gtdb_r232 \
     --checkm2 checkm2_quality.tsv \
-    --emit-gpd \
+    --emit-gpd gtdb_r232.gpd \
     --lock-output gtdb_r232.lock
 ```
 
@@ -197,15 +214,48 @@ The CheckM2 TSV should have columns `accession`, `completeness`, `contamination`
 | File | Contents |
 |------|----------|
 | `gtdb_r232_results.tsv` | Per-taxon summary: `taxonomy`, `method`, `n_genomes`, `n_genomes_derep`, `communities`, `weight` |
-| `gtdb_r232_derep_genomes.tsv` | Per-genome: `accession`, `taxonomy`, `representative` (0/1), `cluster_rep`, `nn_dist`, `sketch_fill` |
+| `gtdb_r232_derep_genomes.tsv` | Per-genome: `accession`, `taxonomy`, `representative` (0/1), `cluster_rep`, `nn_dist`, `sketch_fill`; with `--pack` also `quality_tier`, `contam_D`, `is_singleton` |
 | `gtdb_r232_diversity_stats.tsv` | Per-taxon coverage and diversity metrics |
 | `gtdb_r232_stats.tsv` | Per-taxon pipeline stats (MST edges, ANI threshold, outlier counts) |
 | `gtdb_r232_outliers.tsv` | Contamination candidates flagged by the MAD-based estimator |
-| `gtdb_r232_failed.tsv` | Genomes that failed sketching or embedding (`accession`, `taxonomy`, `reason`) |
+| `gtdb_r232_failed.tsv` | Unresolvable accessions (`accession`, `taxonomy`, `file`, `reason`). Genomes that resolve in the pack but lack a sketch are kept as self-representative singletons, not failed |
 | `gtdb_r232.gpd` | Geodesic Derep Archive — machine-readable rep set consumed by `genopack::DerepView` |
 | `gtdb_r232.lock` | JSON provenance file; input to `geodesic update` for incremental re-runs |
 
 See [Derep Output](Derep-Output) for full column descriptions.
+
+---
+
+## Scale example (GTDB r232)
+
+A full end-to-end run over all of GTDB r232, built as a 10-part multipack.
+
+**Input:** 9,530,982 genomes across 695,904 taxa.
+
+| Step | Layout | Resources | Time | Peak RAM |
+|------|--------|-----------|------|----------|
+| Build | per part, 10-way array | 24 CPU, 80 GB | ~5.4–7.8 h | 40.7 GB |
+| Check `--recompute` | per part, 10-way array | 24 CPU, 40 GB | ~1.9–4.2 h | 24.2 GB |
+| Derep | single node | 24 CPU, 192 GB | ~4.4 h | 127 GB |
+
+**Result:** the default `derep_genomes.tsv` is **self-describing** — every genome row carries
+`quality_tier`, `contam_D` (calibrated duplication contamination), and `is_singleton` — so a quality
+policy is a reproducible filter over one catalog, not a separate run. On GTDB r232:
+
+| policy | representatives | filter |
+|--------|----------------:|--------|
+| keep-all | 1,311,595 | every `representative == 1` |
+| **recommended** | **1,291,315** | drop LQ singletons with `contam_D ≥ 0.05` (likely chimeras) |
+| strict (`--skip-lq`) | 1,187,150 | drop all `quality_tier == LQ` |
+
+The default keeps every lineage and already prefers non-LQ representatives (the tiny-taxon path picks
+by quality descending; the FPS fitness carries a bounded `0.5 + 0.5·q` factor). The **recommended**
+view removes only the 20,280 LQ singletons a calibrated signal flags as chimeras, while keeping 73,426
+genuine single-genome lineages that strict `--skip-lq` would delete. Regenerate any view with one
+`awk` over the self-describing columns; 0 failures.
+
+**Storage:** 5.77 TB pack vs 8.6 TB gzipped FASTA (1.5×), ~27 TB uncompressed (~4.7×).
+The pack also holds sketches, QUAL, GSTX, taxonomy, and indexes.
 
 ---
 
@@ -299,7 +349,9 @@ will be very slow.
 
 **Sketch preload memory scales with sketch budget, not genome count.** The default
 sketch budget is 64 GB; geodesic loads as many genus-level sketches as fit, then
-processes in waves. You can lower it with `--sketch-budget-mb` if RAM is limited.
+processes in waves. You can lower it via the `GEODESIC_BUCKET_RAM_GB` environment
+variable (or `GEODESIC_BUCKET_RAM_MB` for finer control) if RAM is limited, e.g.
+`GEODESIC_BUCKET_RAM_GB=32 geodesic derep …`.
 
 **`--taxon-rank g` during build is critical for NFS performance.** Genomes from the
 same genus end up in the same shard file. Geodesic reads sketches genus by genus,

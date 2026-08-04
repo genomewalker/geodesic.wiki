@@ -6,7 +6,7 @@
 
 ## Overview
 
-`geodesic` selects a diverse set of representative genomes per taxon for reference-based short-read mapping. The core challenge is scale: a species like *E. coli* may have 200,000+ assemblies, making all-pairs comparison infeasible. geodesic sidesteps this by placing all genomes on a unit sphere via a compact sketch-based embedding, then greedily picking the most spread-out subset using Farthest Point Sampling. A final sketch-space certification pass guarantees that every genome lands within the ANI threshold of at least one representative.
+`geodesic` selects a diverse set of representative genomes per taxon for reference-based short-read mapping. All-pairs comparison is infeasible at scale — a species like *E. coli* has 200,000+ assemblies. geodesic embeds all genomes on a unit sphere from their sketches, greedily picks the most spread-out subset by Farthest Point Sampling, then runs a sketch-space certification pass so every genome lands within the ANI threshold of at least one representative.
 
 The pipeline has eight phases:
 
@@ -60,7 +60,7 @@ $$
 t = \left\lfloor \frac{h \cdot m}{2^{64}} \right\rfloor, \qquad \mathrm{sig}[t] = \min\!\left(\mathrm{sig}[t],\ \mathrm{hi32}(h)\right)
 $$
 
-The stored uint32 value is truncated to uint16 at storage time (retaining bits 32–47 of $h$). A single hash call per k-mer determines both bin index and comparison value.
+The stored uint32 value is truncated to uint16 at storage time (retaining bits 32–47 of $h$).
 
 **Densification.** After scanning all k-mers, empty bins are filled by nearest-neighbour propagation, following the OPH densification scheme of Li, Owen & Zhang (2012):
 
@@ -123,7 +123,7 @@ For complete bacterial genomes ($|G| \sim 10^6$ k-mers, $m = 10{,}000$), $f \app
 
 ### K-mer size and OPH accuracy
 
-The default is $k = 21$. The k-mer size determines how quickly Jaccard drops with ANI (Mash model: $q = \mathrm{ANI}^k$, $J = q/(2-q)$):
+The default is $k = 21$. The k-mer size determines how quickly Jaccard drops with ANI (Mash model, with $p = \mathrm{ANI}/100$: $q = p^k$, $J = q/(2-q)$):
 
 | ANI  | k=16  | k=21  | k=31  |
 |------|-------|-------|-------|
@@ -178,7 +178,7 @@ $$
 K_{\mathrm{norm}}[i,j] = \frac{K_{\mathrm{raw}}[i,j]}{\sqrt{d_i \cdot d_j}}, \qquad d_i = \sum_j K_{\mathrm{raw}}[i,j]
 $$
 
-equivalently $K_{\mathrm{norm}} = D^{-1/2} K_{\mathrm{blend}} D^{-1/2}$. After this step, dot products approximate a normalised-graph similarity, not raw Jaccard. Phase 7 corrects borderline decisions back to raw sketch Jaccard space.
+equivalently $K_{\mathrm{norm}} = D^{-1/2} K_{\mathrm{raw}} D^{-1/2}$. After this step, dot products approximate a normalised-graph similarity, not raw Jaccard. Phase 7 corrects borderline decisions back to raw sketch Jaccard space.
 
 **Tikhonov ridge** prevents near-zero eigenvalues from blowing up the projection:
 
@@ -227,7 +227,7 @@ Beyond $d=256$, accuracy improves by $< 0.1\%$ while cost doubles. The embedding
 
 ## Phase 3: HNSW index
 
-A [Hierarchical Navigable Small World (HNSW)](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. HNSW is a graph-based approximate nearest-neighbour structure that supports sub-linear query time by navigating a layered proximity graph from coarse to fine resolution. Default parameters: $M = 48$, ef\_construction $= 400$, ef\_search $= 200$ (raised dynamically during K_cap retries).
+A [Hierarchical Navigable Small World (HNSW)](https://arxiv.org/abs/1603.09320) index (Malkov & Yashunin 2018) is built over all $n$ unit-sphere embeddings using inner product as the metric. HNSW is a graph-based approximate nearest-neighbour structure that supports sub-linear query time by navigating a layered proximity graph from coarse to fine resolution. Default parameters: $M = 48$, ef\_construction $= 400$, ef\_search $= 50$ at build; the isolation pass raises it to $\max(2\,K_{\mathrm{cap}},\, \min(200,\, n/100))$ during querying, and it is raised further at each $K_{\mathrm{cap}}$ retry level.
 
 The index serves two purposes:
 - Computing isolation scores (Phase 4): finding the $k_{\mathrm{iso}} = \max(10, \min(20, \lfloor\log_2 n\rfloor))$ nearest neighbours of each genome; collecting up to $K_{\mathrm{cap}}$ edges per genome for the adaptive MST threshold derivation
@@ -260,7 +260,7 @@ $$
 \qquad \theta_{\mathrm{ANI}} = \frac{\arccos(J_{\mathrm{ANI}})}{\pi}
 $$
 
-The $\theta_{\mathrm{ANI}}/4$ floor prevents clonal databases (where all $K$ nearest neighbours are near-duplicates) from driving $\theta_{\mathrm{MST}}$ far below the biological ANI scale. By the triangle inequality, a floor of $\theta_{\mathrm{ANI}}/4$ ensures the coverage-preserving merge property.
+The $\theta_{\mathrm{ANI}}/4$ floor prevents clonal databases (where all $K$ nearest neighbours are near-duplicates) from driving $\theta_{\mathrm{MST}}$ far below the biological ANI scale. By the triangle inequality, this floor also ensures the coverage-preserving merge property.
 
 **$\theta_{\mathrm{MST}}$: MST max-edge threshold.** After the isolation-score pass, k-NN edges are collected (genomic outliers with isolation score exceeding a $\bar{x} + 2\sigma$ threshold excluded from the MST — note this is a simpler mean+2σ pre-filter, not the MAD threshold used for final outlier classification) and [Kruskal's algorithm](https://en.wikipedia.org/wiki/Kruskal%27s_algorithm) builds the minimum spanning tree of the remaining genomes. The longest MST edge $\theta_{\mathrm{MST}}$ is the minimum angular distance at which the k-NN proximity graph becomes connected: the natural inter-strain scale of the taxon.
 
@@ -310,19 +310,20 @@ Per-component thresholds are used for FPS when the graph remains disconnected.
 
 [Farthest point sampling (FPS)](https://en.wikipedia.org/wiki/Farthest-first_traversal) selects representatives greedily: each step adds the uncovered genome with the highest fitness score. For unweighted FPS on a metric space, this gives a 2-approximation to the k-center problem (Gonzalez 1985).
 
-**Fitness score.** Each genome is scored by distance and size:
+**Fitness score.** Each genome is scored by distance, size, and a bounded quality factor:
 
 $$
-\mathrm{fitness}_i = d_i \cdot \sqrt{\frac{L_i}{L_m}}
+\mathrm{fitness}_i = d_i \cdot \sqrt{\frac{L_i}{L_m}} \cdot \left(0.5 + 0.5\,\hat{q}_i\right), \qquad \hat{q}_i = \mathrm{clamp}(q_i / 100,\ 0,\ 1)
 $$
 
-where $d_i = \sqrt{2(1 - s_i)}$ is the angular distance proxy to the nearest representative (monotonic in true angular distance), $L_i$ is genome length, and $L_m$ is the taxon median genome length. Quality serves as a **tie-breaker only** -- it does not multiply into fitness. This preserves the pure FPS objective (maximize diversity) while preferring higher-quality assemblies among equidistant candidates.
+where $d_i = \sqrt{2(1 - s_i)}$ is the angular distance proxy to the nearest representative (monotonic in true angular distance), $L_i$ is genome length, and $L_m$ is the taxon median genome length. The quality factor lies in $[0.5, 1.0]$, so it shifts which genome is chosen for a region toward higher quality without dominating the distance term. Coverage and the stopping test use raw similarity, not fitness, so quality changes which representatives are picked but not how many or their ANI spread. Quality also breaks exact fitness ties (higher $q_i$ wins).
 
-**Quality score** $q_i$ is:
-- **With CheckM2** (`--checkm2`): $q_i = \mathrm{completeness} - 5 \times \mathrm{contamination}$
-- **Without CheckM2**: $q_i = (n_{\mathrm{real\_bins}} / \mathrm{sketch\_size}) \times 100$ (sketch completeness)
+**Quality score** $q_i$, in priority order (`taxon_processor.cpp:24-38`):
+- **From the pack QUAL section** (default for `derep --pack`): genopack's per-genome `quality_score`, which is **completeness-only** (equal to `completeness_effective`; `pack_reader.hpp:94-101`). This overrides the forms below whenever the pack carries QUAL — the standard case — so contamination does not enter representative ranking.
+- **With CheckM2** and no pack QUAL score (`--checkm2`): $q_i = \mathrm{completeness} - 5 \times \mathrm{contamination}$
+- **Otherwise**: $q_i = (n_{\mathrm{real\_bins}} / \mathrm{sketch\_size}) \times 100$ (sketch completeness)
 
-The ad-hoc proxy measures what fraction of the OPH sketch bins are filled -- a simple, geometry-independent proxy for assembly completeness. Unlike the previous centrality-based formula, sketch completeness does not anti-correlate with isolation, avoiding the parabolic fitness that selected mid-isolation genomes.
+The sketch-completeness proxy is the fraction of OPH bins filled. It does not anti-correlate with isolation, so it avoids the parabolic fitness of a centrality-based proxy.
 
 **Algorithm:**
 1. Seed: select the genome maximising $\mathrm{isolation} \times \sqrt{L_i / L_{\mathrm{med}}}$ as the first representative (quality breaks ties)
@@ -331,7 +332,7 @@ The ad-hoc proxy measures what fraction of the OPH sketch bins are filled -- a s
 4. Remove newly covered genomes ($(1 - s_i) < \theta$) from the active set
 5. Terminate when the active set is empty, or the top candidate's angular distance $\arccos(s_i)/\pi < \theta$
 
-Batching $B = 16$ candidates fuses 16 distance updates into one parallel pass, reducing thread-pool synchronisation overhead.
+Batching $B = 16$ candidates fuses their distance updates into one parallel pass, reducing thread-pool synchronisation overhead.
 
 ---
 
@@ -463,7 +464,7 @@ The thresholds follow from the OPH Jaccard ↔ ANI table above: at $k = 31$, $d 
 
 If the taxon has fewer than 20 genomes, or the archive stores only one k, the probe is skipped and the configured default ($k = 21$) is used.
 
-After Phase 4 (Score), geodesic may additionally call `maybe_reselect_k` if the post-embedding $p_{95}$ nearest-neighbour distance warrants a different k, triggering a full re-embedding with the new k.
+After Phase 4 (Score), geodesic may also call `maybe_reselect_k` if the post-embedding $p_{95}$ nearest-neighbour distance warrants a different k, triggering a full re-embedding with the new k.
 
 ---
 
@@ -493,8 +494,8 @@ Typical values: $p \approx 512$, $m \in \{5{,}000,\, 10{,}000,\, 20{,}000\}$ (ti
 - **GEODF**: results written to flat binary file; interrupted runs resume via GEODF crash recovery.
 - **Anchor slab**: anchor signatures ($p \times m \times 2$ bytes, e.g. $512 \times 4{,}096 \times 2 = 4\ \mathrm{MB}$ at the medium tier or $512 \times 10{,}000 \times 2 \approx 10\ \mathrm{MB}$ at the typical tier) packed into a contiguous aligned buffer for cache-friendly Gram matrix computation.
 - **Producer-consumer I/O**: genome decompression overlapped with k-mer computation via bounded semaphore.
-- **Async DB writer**: taxon results are pushed to a `AsyncDBWriter` background thread that micro-batches writes (up to 500 taxa or 100,000 rows per transaction, flushed every 500 ms or when the batch fills). This decouples DB I/O from the compute workers; the queue capacity is 2,000 pending payloads before back-pressure kicks in.
-- **NFS robustness**: `embed_genome()` retries failed reads up to 3 times with 500 ms / 1 s backoff; permanently failed genomes recorded in the `jobs_failed` table.
+- **Binary result writer**: taxon results are written to the GEODF flat binary (and the optional GRD archive for visualization) via positioned `pwrite` at computed offsets. There is no SQLite database or background batching thread in the tree.
+- **NFS robustness**: the GEODF/GRD writers retry a failed `pwrite` on `ENOSPC`/`EIO` with exponential backoff — `retry_secs` starts at 5 s and doubles, capped at 300 s; any other error throws immediately.
 
 ---
 

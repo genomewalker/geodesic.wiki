@@ -1,12 +1,12 @@
 # Outlier detection
 
-geodesic identifies potential outlier and chimeric assemblies before representative selection. Outlier genomes receive a fitness score of zero, excluding them from being chosen as representatives while still assigning them to the nearest representative in the output.
+geodesic identifies potential outlier and chimeric assemblies before representative selection. Outlier genomes receive a fitness score of zero: they cannot be selected as representatives but are still assigned to the nearest representative in the output.
 
 ---
 
 ## Why this matters
 
-A contaminated or chimeric assembly contains sequence from multiple lineages and looks artificially "diverse": its k-mer composition reflects both parents, pushing it far from other taxon members in embedding space. If selected as a representative, reads from neither lineage map cleanly: species abundance is smeared across clades, lineage-specific loci lose coverage, and variant calls become unreliable. Worse, diversity-maximising selection actively favours such assemblies because they appear to fill underrepresented parts of sequence space. Contamination filtering protects the biological meaning of the representative set.
+A contaminated or chimeric assembly contains sequence from multiple lineages and looks artificially "diverse": its k-mer composition reflects both parents, pushing it far from other taxon members in embedding space. If selected as a representative, reads from neither lineage map cleanly: species abundance is smeared across clades, lineage-specific loci lose coverage, and variant calls become unreliable. Diversity-maximising selection actively favours such assemblies because they appear to fill underrepresented parts of sequence space. Contamination filtering protects the biological meaning of the representative set.
 
 ---
 
@@ -35,7 +35,7 @@ $$
 \text{threshold} = \tilde{\mu} + z \cdot 1.4826 \cdot \mathrm{MAD}
 $$
 
-where $\tilde{\mu}$ is the component median isolation score, $\mathrm{MAD} = \text{median}(|x_i - \tilde{\mu}|)$, and $z$ is configurable via `--z-threshold` (default 2.0). The factor 1.4826 makes MAD consistent with standard deviation for normal distributions. Ordinary mean and SD are not used because contaminated genomes form a long right tail in the isolation score distribution; including them in the estimator inflates $\sigma$ and raises the threshold, masking the very outliers we want to detect.
+where $\tilde{\mu}$ is the component median isolation score, $\mathrm{MAD} = \text{median}(|x_i - \tilde{\mu}|)$, and $z$ is configurable via `--z-threshold` (default 2.0). The factor 1.4826 makes MAD consistent with standard deviation for normal distributions. Ordinary mean and SD are not used because contaminated genomes form a long right tail in the isolation score distribution; including them in the estimator inflates $\sigma$ and raises the threshold, masking the outliers being flagged.
 
 Genomes with `isolation_score > threshold` have anomalously large mean distance to their nearest neighbours in embedding space, the primary signal of taxonomic misassignment or cross-species contamination. Their fitness is set to zero: they cannot be selected as representatives but remain in the output assigned to their nearest representative.
 
@@ -63,21 +63,26 @@ This signal is computed and stored for analysis. It is not currently used as a f
 
 ## CheckM2 integration
 
-When CheckM2 quality estimates are available (`--checkm2`), the quality score per genome is:
+When the pack carries a genopack QUAL section — the default for `derep --pack` — representative
+ranking uses genopack's **completeness-only** `quality_score` (`taxon_processor.cpp:24-38` overrides
+the TSV-derived score with `pack_reader.hpp:94-101`), so the CheckM2 form below applies only as the
+fallback when no pack QUAL score is present.
+
+When CheckM2 estimates are used (`--checkm2`, no pack QUAL score), the quality score per genome is:
 
 $$
 q = \text{completeness} - 5 \times \text{contamination}
 $$
 
-This score is used as a **tie-breaker** in FPS, not as a multiplier in the primary fitness:
+This score enters FPS as a bounded factor $\hat{q} = \mathrm{clamp}(q/100,\ 0,\ 1)$ on the fitness:
 
 $$
-\text{fitness}_i = d_i \cdot \sqrt{\frac{L_i}{L_m}}
+\text{fitness}_i = d_i \cdot \sqrt{\frac{L_i}{L_m}} \cdot \left(0.5 + 0.5\,\hat{q}_i\right)
 $$
 
-where $d_i$ is the angular-distance proxy to the nearest current representative and $L_m$ is the taxon median genome length. When two candidates have fitness values within $10^{-5}$ of each other, the one with higher $q$ is selected. This preserves the pure diversity objective (maximise spread) while preferring higher-quality assemblies among equidistant candidates.
+where $d_i$ is the angular-distance proxy to the nearest current representative and $L_m$ is the taxon median genome length. The factor lies in $[0.5, 1.0]$, so it nudges selection toward higher-quality assemblies without overriding the distance term; coverage and the stopping test use raw similarity, not fitness, so the number of representatives and their ANI spread are unchanged. When two candidates have fitness within $10^{-5}$, the one with higher $q$ is selected.
 
-A genome with 10% CheckM2 contamination loses 50 quality points and is consistently deprioritised as a tie-break loser. Heavily contaminated genomes that are also isolation-score outliers are excluded entirely via the `nn_outlier` flag. The embedding-based `nn_outlier` flag is the fallback when CheckM2 scores are unavailable.
+A genome with 10% CheckM2 contamination loses 50 quality points and is deprioritised. Heavily contaminated genomes that are also isolation-score outliers are excluded entirely via the `nn_outlier` flag. The embedding-based `nn_outlier` flag is the fallback when CheckM2 scores are unavailable.
 
 ---
 

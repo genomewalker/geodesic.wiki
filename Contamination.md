@@ -5,6 +5,10 @@ runs inside the dereplication pipeline, and the **genopack QUAL suite** — a ba
 quality signals computed during archive construction that scales to tens of millions of genomes
 without any marker-gene database.
 
+The QUAL scoring methods (completeness, contamination aggregate, quality score, tiers) are
+specified in the genopack [Quality Scoring](https://genomewalker.github.io/genopack/quality/) docs;
+this page covers how geodesic consumes them plus its own embedding-based outlier track.
+
 ---
 
 ## Why contamination matters for representative selection
@@ -28,7 +32,7 @@ Six per-genome signals are computed for every taxon during the dereplication run
 | `isolation_score` | Mean angular distance to the $k$ nearest neighbours ($k = \max(10,\, \min(20,\, \lfloor\log_2 n\rfloor))$); high = isolated = anomalous |
 | `centroid_distance` | Angular distance from the species centroid |
 | `genome_size_zscore` | Z-score of genome size relative to taxon distribution |
-| `kmer_div_zscore` | GUNC clade-separation score (CSS) when GUNC output is available (`--gunc-scores`); 0 otherwise. A chimeric assembly scores high CSS because its marker genes span multiple clades. The field name is a historical artefact — it does not store a k-mer density z-score. |
+| `kmer_div_zscore` | K-mer diversity z-score: occupied OPH bins per kbp ($n_{\text{real}}/\text{kbp}$) relative to the taxon mean. Informational only — computed and stored, never used as a flagging criterion. A chimeric assembly tends to score high (k-mers from both parents inflate occupied bins per kbp). |
 | `anomaly_score` | Currently equal to `isolation_score`; reserved for future composite scoring |
 | `nn_outlier` | Boolean: `isolation_score` exceeds the taxon threshold — primary exclusion criterion |
 
@@ -54,84 +58,70 @@ the nearest clean representative rather than dropped entirely.
 The genopack archive stores a QUAL section for every genome produced by `geodesic check`.
 Unlike CheckM2 and GUNC — which require a marker-gene database and scale roughly linearly with
 genome count — the QUAL signals are derived entirely from k-mer statistics and run as part of
-the archive construction pipeline. At 9.3 M genomes (GTDB r232) the QUAL section achieves
+the archive construction pipeline. At 9.53 M genomes (GTDB r232) the QUAL section achieves
 **100 % coverage with zero null values**.
 
 ### Completeness signals
 
 | Column | Description |
 |--------|-------------|
-| `genome_fill` | Total occupied FracMinHash bins / expected fill for a complete genome of this taxon's median size |
-| `completeness_cluster_relative` | Occupied OPH bins relative to the taxon cluster median; 1.0 = median-sized genome for this taxon |
-| `completeness_sketch_fill` | OPH bin occupancy fraction (k-mer sketch saturation) |
-| `completeness_fragmentation` | Assembly fragmentation penalty: penalises high contig count relative to genome size |
-| `completeness_post_decontam` | Effective completeness after removing contaminated k-mer windows |
-| `completeness_aamer_core` | AAMER-based core k-mer completeness (genus-level conserved k-mers) |
-| `completeness_aamer_family_core` | AAMER-based completeness using family-level conserved k-mers |
+| `completeness_marker` | Present / expected single-copy genus markers (CheckM2-aligned, genus-calibrated); the **primary** intrinsic estimate, fraction-tracking (declines with fragmentation). NA without a `--markers` panel |
+| `completeness_aamer_core` | AAMER genus prevalence-core completeness (amino-acid 8-mers); first fallback, presence-saturating near 1.0 |
+| `completeness_post_decontam` | bp retained after the contig contamination scan; last-resort fallback |
+| `completeness_cluster_relative` (TSV alias `pangenome_fraction`) | Occupied aamer content relative to the genus **pangenome** median — accessory breadth, **not** intrinsic completeness; admitted only as a soft corroborator |
+| `completeness_effective` | The single value fed to tier/score: `marker → aamer_core → post_decontam`, with `cluster_relative` folded in only when the intrinsic signal also reads incomplete |
 
-`completeness_cluster_relative` is the most reliable single completeness proxy at scale: it
-compares a genome's k-mer count against the median k-mer count of all genomes in the same GTDB
-species cluster. Values below 0.5 reliably identify assemblies that CheckM2 rates below 50 %
-completeness (88 % concordance validated on 17 R. *rectalis* cases spanning 37–49 % CheckM2
-completeness, CR 0.26–0.39).
-
-**Important distinction from `sketch_fill`**: `sketch_fill` measures k-mer sketch saturation —
-whether enough total sequence is present to fill all OPH bins. A genome with 1.5 Mb of
-repetitive or contaminant sequence can achieve `sketch_fill = 1.0` while having only 37 %
-CheckM2 completeness. `completeness_cluster_relative` normalises by the expected k-mer count
-for the taxon and is immune to this failure mode.
+`completeness_cluster_relative` compares a genome's occupied-bin count against the median of
+its GTDB species cluster. It reflects pangenome breadth relative to the cluster, not intrinsic
+completeness: a finished isolate in a diverse genus reports a low value because the cluster
+median carries more accessory content, not because sequence is missing. geodesic does not gate
+on it directly — the intrinsic gate (`--min-completeness`, below) uses genus single-copy-core
+recovery, and folds `completeness_cluster_relative` in only as a soft corroborator when the
+core signal also reads incomplete.
 
 ### Contamination signals
 
-| Column | Description |
-|--------|-------------|
-| `fmh_contamination` | FracMinHash-based contamination fraction: k-mers mapping to out-of-taxon references |
-| `contamination_leakage` | Cross-taxon k-mer leakage fraction in the OPH sketch; penalises genomes with k-mers pulled from a neighbouring taxon |
-| `contamination_tnf_excess` | Tetranucleotide frequency excess: excess non-taxon TNF signal, flags chimeric assemblies |
-| `contamination_contig_outlier` | Fraction of contigs whose k-mer profiles are outliers relative to the genome's own distribution |
-| `contamination_contig_outlier_adj` | Contig outlier fraction adjusted for assembly size |
-| `contamination_cross_genus` | k-mer signal from cross-genus contamination |
-| `contamination_contig_split` | Fraction of contigs that appear split (two incompatible k-mer pools within a single contig) |
-| `contamination_duplication` | Excess k-mer duplication relative to taxon expectation |
-| `contamination_mixture` | Fraction of windows best explained by a two-genome mixture model |
-| `contamination_spe` | Single-pass entropy contamination estimate |
-| `contamination_rho_outlier` | Rank-correlation outlier score across the k-mer distribution |
-
-### Genome-coherence signals
+Contamination is **reported, never a discard gate** (see [Quality tier](#quality-tier)).
+The raw axes collapse into three near-independent **channels** consumed by dereplication as a
+D → S → G tiebreak; the raw axes are emitted alongside for inspection.
 
 | Column | Description |
 |--------|-------------|
-| `chromosome_skew_closure` | GC/AT skew closure metric for complete/circular chromosomes |
-| `chargaff_parity` | Deviation from Chargaff's second parity rule; violations flag inter-strand contamination |
-| `self_coherence` | Internal k-mer self-consistency score |
-| `spectral_gap` | Spectral gap in the k-mer hash density spectrum; large gaps indicate compositional discontinuities |
-| `scale_kink` | Scale-space kink in the hash density spectrum; detects chimeric junctions |
-| `leakage_residual` | Residual leakage signal after contamination removal |
+| `contam_D` | **Channel D** — calibrated single-copy-core duplication (`contamination_duplication` / `core_dup_mass` mapped to CheckM2 units); the only CheckM2-calibrated channel and the only contamination signal that touches the tier (caps HQ → MQ at ≥ 0.05) |
+| `contam_S` | **Channel S** — `fmh_contamination`, FracMinHash k-mer minority mass |
+| `contam_G` | **Channel G** — median of the present geometry axes (`contamination_rho_outlier`, `contamination_spe`, `contamination_contig_outlier_adj`, `contamination_tnf_minor`), collapsing the one correlated TNF/GCOV signal to a single vote |
+| `contam_score` | Noisy-OR union of the present channels — **display only**, not a gate |
+| `channels_fired` | Count of channels over threshold (geometry counts only when ≥ 2 of its four axes agree) |
+| `contamination_contig_outlier[_adj]`, `contamination_spe`, `contamination_rho_outlier`, `contamination_tnf_minor` | Raw geometry axes behind channel G (Hotelling $T^2$/SPE outlier fraction, rank-correlation outlier, TNF-GMM minority mass) |
+| `contamination_leakage`, `contamination_tnf_excess`, `contamination_cross_genus`, `contamination_contig_split` | Reported diagnostics only — **not** gates. leakage and tnf_excess are dropped from the channels (mathematically dead / untrusted); `cross_genus` is a ranker (2.8% PPV as a demotion rule), never a veto |
 
 ### Quality tier
 
-All signals feed into a single `quality_tier` (LQ / MQ / HQ) and a MIMAG-compatible
-`mimag_tier` output. The composite score used for the tier:
+The `quality_tier` (LQ / MQ / HQ) is **completeness-only** — contamination is decoupled
+from it entirely (genopack commit `61e8a84`). A genome is LQ solely on genuine incompleteness
+(`comp_eff < 0.50`); MQ up to 0.90; HQ at ≥ 0.90 unless the single CheckM2-calibrated
+duplication channel caps it to MQ (`D ≥ 0.05`) or completeness rests only on the saturating
+`aamer_core` fallback. `comp_eff` is the first available of `completeness_marker` →
+`completeness_aamer_core` → `completeness_post_decontam`. The contamination channels (D/S/G,
+below) are reported for dereplication's D → S → G tiebreak, never a discard. The exact rule
+chain is in the genopack [Quality Scoring](https://genomewalker.github.io/genopack/quality/)
+docs and not restated here to avoid drift.
 
-$$
-q = c_{\text{eff}} \times 100 - 5 \times \text{contamination\_leakage} \times 100
-$$
-
-where $c_{\text{eff}} = \text{completeness\_post\_decontam}$ when not NaN, else
-`completeness_cluster_relative`.
-
-### GTDB r232 results (9.3 M genomes)
+### GTDB r232 results (9.53 M genomes)
 
 | Tier | Count | % |
 |------|------:|--:|
-| HQ | 4,522,037 | 48.7 % |
-| MQ | 4,544,766 | 49.0 % |
-| LQ | 210,790 | 2.3 % |
-| **Total** | **9,277,593** | **100 %** |
+| HQ | 5,257,430 | 55.16 % |
+| MQ | 3,737,697 | 39.22 % |
+| LQ | 535,855 | 5.62 % |
+| **Total** | **9,530,982** | **100 %** |
 
-Zero genomes with missing quality data. CheckM2 on 1,067 genomes took 26 min on 48 cores;
-extrapolated to 9.3 M that is ~14,500 CPU-hours. genopack QUAL runs during archive construction
-with no additional wall-clock cost.
+Zero genomes with missing quality data, and `completeness_marker` populated for ~99% of
+genomes — every genome is routed through the marker stage when `--markers` is supplied
+(genopack commit `ae70b1b`), rather than only the ~34% flagged by pass-A. The LQ floor is
+genuine incompleteness only: decoupling contamination from the tier removed 362,935 wrongful
+contamination demotions that had scored 6.9% PPV against CheckM2. genopack QUAL runs during
+archive construction with no additional wall-clock cost.
 
 ---
 
@@ -143,24 +133,25 @@ Excludes all genomes with `quality_tier = LQ` from FPS representative selection.
 Genomes without a QUAL record pass through (the three-state rule: LQ → skip, HQ/MQ → keep,
 unknown → keep).
 
-### `--min-cr FLOAT`
+### `--min-completeness FLOAT` (alias `--min-cr`)
 
-Excludes genomes with `completeness_cluster_relative` below the given threshold (0–1),
-regardless of their tier. Use this to also gate MQ genomes that are biologically incomplete:
+Excludes genomes whose intrinsic completeness is below the given threshold (0–1), regardless
+of tier. The intrinsic estimate is `completeness_effective`: single-copy marker recovery
+(`completeness_marker`) first, then genus prevalence-core (`completeness_aamer_core`), then
+post-decontam bp-retention (`completeness_post_decontam`); `completeness_cluster_relative`
+corroborates only when the intrinsic signal also reads incomplete. This is genome completeness,
+not pangenome breadth — it does not penalise finished isolates in diverse genera.
 
 ```bash
 geodesic derep \
     --skip-lq \
-    --min-cr 0.5 \
+    --min-completeness 0.5 \
     ...
 ```
 
-`--min-cr 0.5` maps to ~50 % CheckM2 completeness based on the validated concordance above.
-It correctly excludes the 17 R. *rectalis* MQ genomes (CR 0.26–0.39, CheckM2 37–49 %) that
-`--skip-lq` alone misses, because those genomes have `completeness_post_decontam = 1.0`
-(their k-mers are taxonomically clean) while being genuinely incomplete.
-
-Genomes with no QUAL record in the archive are never excluded by `--min-cr`.
+Use it to gate MQ genomes that are biologically incomplete but pass `--skip-lq` because their
+k-mers are taxonomically clean. Genomes with no QUAL record are never excluded. `--min-cr` is a
+deprecated alias for the same gate.
 
 ---
 
@@ -171,17 +162,18 @@ instead of — the QUAL-based gates above.
 
 ### CheckM2
 
-When CheckM2 quality estimates are available (`--checkm2`), contamination enters the fitness
-function as a tie-breaker:
+When CheckM2 quality estimates are available (`--checkm2`), quality enters the fitness function
+as a bounded factor $\hat{q} = \mathrm{clamp}(q/100,\ 0,\ 1)$, with
+$q = \text{completeness} - 5 \times \text{contamination}$:
 
 $$
-\text{fitness}_i = d_i \cdot \sqrt{L_i / L_m}
+\text{fitness}_i = d_i \cdot \sqrt{L_i / L_m} \cdot (0.5 + 0.5\,\hat{q}_i)
 $$
 
-where quality $q = \text{completeness} - 5 \times \text{contamination}$ modulates selection
-only between candidates with equal fitness. A genome with 10 % CheckM2 contamination loses
-50 quality points, making it less likely to win ties while keeping the primary selection
-signal (diversity) unaffected.
+The factor lies in $[0.5, 1.0]$; coverage and the stopping test use raw similarity, so it
+shifts which genome is chosen for a region toward higher quality without changing the number of
+representatives or their ANI spread. A genome with 10 % CheckM2 contamination loses 50 quality
+points and is deprioritised.
 
 ### GUNC
 
